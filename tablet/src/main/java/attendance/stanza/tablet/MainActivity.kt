@@ -116,7 +116,7 @@ class MainActivity : ComponentActivity(), Ui, Menu.Actions {
     @Suppress("DEPRECATION")
     private val wake = object : BroadcastReceiver() { override fun onReceive(c: Context, i: Intent) { if (!paused || lock.full) getSystemService(PowerManager::class.java).newWakeLock(PowerManager.SCREEN_BRIGHT_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP, "stanza:on").acquire(3000) } }
 
-    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startCamera() else screen.wait("The camera is not allowed", "Open Settings, Apps, Stanza attendance, Permissions, and allow the camera.") }
+    private val permission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) startCamera() else screen.wait("The camera is not allowed", "Open Settings, Apps, Hostel Cam, Permissions, and allow the camera.") }
     @SuppressLint("RestrictedApi")
     private fun startCamera() {
         val view = preview ?: return; val future = ProcessCameraProvider.getInstance(this)

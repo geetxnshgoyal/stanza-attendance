@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="name">Hostel attendance</string>
+    <string name="name">Hostel Cam</string>
     <color name="blue">#004599</color>
     <style name="App" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/blue</item>

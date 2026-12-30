@@ -5,7 +5,7 @@ Newton School of Technology × Stanza Living. Students look at a tablet in their
 | Part | Where | For |
 | --- | --- | --- |
 | Website | https://stanza-attendance-azure.vercel.app | Admins, management, teachers and wardens |
-| Tablet app | `tablet/stanza-tablet.apk`, one tablet per hostel | Scanning, nothing else |
+| Tablet app, "Hostel Cam" | `tablet/stanza-tablet.apk`, one tablet per hostel | Scanning, nothing else |
 | Database | Neon Postgres, Singapore | Everything below |
 
 ## Who may do what

@@ -42,7 +42,7 @@ class Menu(context: Context, private val password: Password, private val voice: 
 
     /** A tablet that belongs to no hostel yet: what is it for? */
     private fun welcome() = column(460) {
-        line("Hostel attendance", 30f, true, 4); line("What is this device for?", 19f, below = 20)
+        line("Hostel Cam", 30f, true, 4); line("What is this device for?", 19f, below = 20)
         addView(button("Scanning tablet", Screen.TEAL, 22f) { actions.scanner() }, spaced()); line("Stands in a hostel and marks attendance by face.", 16f, below = 16)
         addView(button("Admin or warden sign-in", Screen.MIST, 22f) { actions.website() }, spaced()); line("Opens the website, where you see who is marked.", 16f)
     }

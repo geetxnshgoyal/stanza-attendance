@@ -11,3 +11,4 @@ tablet/local.properties
 dist/
 .vercel
 .env*
+.DS_Store

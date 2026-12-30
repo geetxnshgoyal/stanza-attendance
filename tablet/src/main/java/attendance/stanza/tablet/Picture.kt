@@ -1,5 +1,6 @@
 package attendance.stanza.tablet
 
+import android.graphics.Bitmap
 import java.nio.FloatBuffer
 import kotlin.math.floor
 import kotlin.math.max
@@ -59,4 +60,11 @@ fun Picture.brightness(box: Box): Double {
     var t = 0.0; var n = 0
     for (y in y1 until y2 step 4) for (x in x1 until x2 step 4) { val p = pixels[y * width + x]; t += 0.3 * p.red + 0.59 * p.green + 0.11 * p.blue; n++ }
     return if (n == 0) 0.0 else t / n
+}
+
+/** A square picture of the face for the card, the way it is seen in a mirror, like the camera picture behind it. */
+fun Picture.portrait(box: Box, n: Int = 240): Bitmap {
+    val side = max(box.width, box.height) * 1.6; val k = side / n; val out = IntArray(n * n)
+    cut(doubleArrayOf(-k, 0.0, box.x + box.width / 2 + side / 2, 0.0, k, box.y + box.height / 2 - side / 2), n, n, sharp(k)) { i, r, g, b -> out[i] = 255 shl 24 or (r.toInt() shl 16) or (g.toInt() shl 8) or b.toInt() }
+    return Bitmap.createBitmap(out, n, n, Bitmap.Config.ARGB_8888)
 }

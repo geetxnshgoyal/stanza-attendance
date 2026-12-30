@@ -8,7 +8,7 @@ const run = async (session, input) => (await session.run({ input: new ort.Tensor
 const PATTERN = Float32Array.from({ length: 3 * 112 * 112 }, (_, i) => ((i * 37) % 255) / 127.5 - 1), ANSWER = [0.745, 0.165, 0.063, 0.005];
 
 async function open() {
-  const file = new Uint8Array(await (await fetch('/real-models/ir101.onnx')).arrayBuffer());
+  const file = new Uint8Array(await (await fetch('/models/ir101.onnx')).arrayBuffer());
   let problem;
   for (const way of ['webgpu', 'wasm']) {
     try {

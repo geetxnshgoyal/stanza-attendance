@@ -1,11 +1,13 @@
 package attendance.stanza.tablet
 
+import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
+import kotlin.math.abs
 
 /** Where the pictures come from. next waits for a new one and gives null when none came for a while. */
 interface Eye { fun next(): Picture? }
@@ -14,7 +16,9 @@ interface Eye { fun next(): Picture? }
 interface Ui {
     fun waiting(closer: Boolean)
     fun checking(text: String, progress: Double, box: Box?, picture: Picture)
-    fun marked(name: String)
+    /** Attendance does not run now. */
+    fun closed()
+    fun marked(who: Store.Student, mark: Store.Mark, face: Bitmap?)
     fun sorry(title: String, detail: String, sound: Boolean = true)
     fun connect(title: String, detail: String)
     /** The camera has read a pairing code. */
@@ -23,10 +27,10 @@ interface Ui {
     val busy: Boolean
 }
 
-/** Watches the camera, person by person: is the face real, whose is it, one mark a day. The same rules as public/face.js and public/kiosk.js. */
+/** Watches the camera, person by person: is the face real, whose is it, one mark a day. */
 class Scanner(private val vision: Vision, private val eye: Eye, private val store: Store, private val ui: Ui, private val now: () -> Long = SystemClock::elapsedRealtime, private val onMark: () -> Unit) : Thread("scanner") {
-    /** verdict is real, photo, screen or unsure. numbers say whose face it is, if it was clear enough to read. */
-    class Person(val verdict: String, val readings: Real.Readings, val numbers: FloatArray?)
+    /** verdict is real, photo, screen or unsure. numbers say whose face it is, if it was clear enough to read, and face is the best picture of it. */
+    class Person(val verdict: String, val readings: Real.Readings, val numbers: FloatArray?, val face: Bitmap?)
 
     /** A heavy model that works in the background. It takes the next question only when it has answered the last one. */
     private class Helper<T>(name: String) {
@@ -56,8 +60,8 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
      * could take over from a real face. Gives null when stop says so.
      */
     fun person(level: String, stop: (Look) -> Boolean): Person? {
-        var watch: Real.Watch? = null; var odd = 0; var last = now(); val seen = ArrayList<FloatArray>(); val shots = ArrayList<FloatArray>()
-        fun restart() { watch = null; odd = 0; seen.clear(); shots.clear() }
+        var watch: Real.Watch? = null; var odd = 0; var last = now(); val seen = ArrayList<FloatArray>(); val shots = ArrayList<FloatArray>(); var face: Bitmap? = null; var looks = -9.0
+        fun restart() { watch = null; odd = 0; seen.clear(); shots.clear(); face = null; looks = -9.0 }
         while (running) {
             val p = eye.next() ?: return null; val l = vision.look(p)
             var upTo: Real.Readings? = null // the evidence up to a look that was just read and shows the same person
@@ -76,10 +80,11 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
             val w = watch!!
             w.add(l.real, l.paper, l.screen, l.turn, l.nod, l.points, l.open)
             val readings = w.readings()
+            if (l.straight) { val how = l.open.min() - abs(l.turn) - abs(l.nod); if (how > looks + 0.02) { looks = how; face = p.portrait(l.box!!) } } // eyes open, facing the tablet
             if (reader.free && (if (seen.isEmpty()) l.straight else l.clear)) { val cut = vision.portrait(p, l); reader.ask { Read(w, vision.whose(cut), l.straight, readings) } }
             if (things.free) { val c = copy?.takeIf { it.width == p.width && it.height == p.height } ?: Picture(p.width, p.height).also { copy = it }; p.copyTo(c); val box = l.box!!; things.ask { w.device(Real.holder(vision.things(c), box)) } } else things.answer()
 
-            fun result(verdict: String, r: Real.Readings) = Person(verdict, r, (shots.ifEmpty { seen }).takeIf { it.isNotEmpty() }?.let(Vision::mean))
+            fun result(verdict: String, r: Real.Readings) = Person(verdict, r, (shots.ifEmpty { seen }).takeIf { it.isNotEmpty() }?.let(Vision::mean), face)
             val v = Real.decide(readings, level)
             if (v.says == Real.Says.FAKE) return result(v.reason!!, readings)
             upTo?.let { u -> val all = Real.Readings(u.n, u.real, u.paper, u.screen, readings.device, u.move, u.seconds, u.lids, u.turn, u.size); if (Real.decide(all, level).says == Real.Says.REAL) return result("real", all) }
@@ -92,6 +97,7 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
     private fun onePerson() {
         if (ui.busy) return sleep(200)
         if (store["host"] == null) return connect()
+        if (!store.open()) { ui.closed(); return sleep(1000) }
         val picture = eye.next() ?: return
         val face = vision.faces(picture).firstOrNull()?.box; val part = if (face == null) 0f else face.width / picture.width
         if (part < 0.08f) { ui.waiting(closer = part > 0.05f); return sleep(120) }
@@ -102,26 +108,26 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
         val p = person(if (fails >= 2 && s.level == "normal") "strict" else s.level) { if (it.state != Look.State.NONE && it.state != Look.State.FAR) there = now(); ui.busy || now() - there > 1500 } ?: return
         val who = p.numbers?.let { store.match(it, s) }
         if (p.verdict != "real") {
-            store.refused(who?.id, p.verdict, p.readings)
+            store.refused(who?.student?.id, p.verdict, p.readings)
             val (title, detail) = SORRY.getValue(p.verdict); ui.sorry(title, detail)
             // Only someone who comes back for another go counts towards the pause, not a poster on the wall.
             if (untilGone(p.numbers, 2500, if (p.verdict == "unsure") 2500 else 12_000) && p.verdict != "unsure") { fails++; failedAt = now() }
             return
         }
-        if (who == null) { ui.sorry("Face not recognised", "Not registered yet? Ask at the reception."); untilGone(p.numbers, 2500, 6000); return }
+        if (who == null) { ui.sorry("Face not recognised", "If you are new, or live in another hostel, ask your warden."); untilGone(p.numbers, 2500, 6000); return }
         fails = 0
-        if (store.mark(who.id, who.distance, p.readings)) onMark()
-        ui.marked(who.name)
+        val mark = store.mark(who.student.id, p.readings); if (mark.first) onMark()
+        ui.marked(who.student, mark, p.face)
         untilGone(p.numbers, 2500, Long.MAX_VALUE)
     }
 
-    /** Before anything else the tablet has to know its computer. The camera reads the code that Admin shows there. */
+    /** Before anything else the tablet has to know its hostel. The camera reads the code that the website shows. */
     private fun connect() {
         val code = store["code"]; val picture = eye.next()
         when {
-            code == null -> ui.connect("Connect this tablet", "On the computer, open Admin, then Tablet, and choose Connect a tablet. Hold the code it shows in front of this camera.")
+            code == null -> ui.connect("Connect this tablet", "On the website, open Tablets and choose Connect a tablet. Hold the code it shows in front of this camera.")
             now() - asked < 8000 -> ui.connect("Connecting", "")
-            else -> ui.connect("The computer does not answer", "Connect both to the same Wi-Fi, or hold a new code in front of this camera.")
+            else -> ui.connect("The website does not answer", "Check the Wi-Fi: hold a finger here for three seconds. Or hold a new code in front of this camera.")
         }
         val text = picture?.code()
         if (text != null && text != code && Link.parse(text) != null) { asked = now(); ui.code(text) }

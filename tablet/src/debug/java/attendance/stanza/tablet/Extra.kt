@@ -56,7 +56,7 @@ object Extra {
     /** The normal app, looking at clips/<name in clips/now.txt> as soon as that file exists. */
     fun eye(activity: MainActivity, root: FrameLayout): Eye? {
         val folder = File(activity.filesDir, "clips"); val now = File(folder, "now.txt"); if (!now.exists()) return null
-        val view = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; scaleX = -1f }; root.addView(view); val replay = Replay(folder); var had = ""
+        val view = ImageView(activity).apply { scaleType = ImageView.ScaleType.CENTER_CROP; scaleX = -1f }; root.addView(view, 0); val replay = Replay(folder); var had = ""
         replay.shown = { b -> view.post { view.setImageBitmap(b) } }
         Thread { while (true) { val t = runCatching { now.readText().trim() }.getOrDefault(""); if (t != had) { had = t; val (name, how) = "$t ".split(' '); runCatching { replay.play(name, how == "wave") } }; Thread.sleep(50) } }.start()
         return replay
@@ -71,7 +71,8 @@ class Judge : Activity() {
     private class Quiet : Ui {
         override fun waiting(closer: Boolean) = Unit
         override fun checking(text: String, progress: Double, box: Box?, picture: Picture) { looks++ }
-        override fun marked(name: String) = Unit
+        override fun closed() = Unit
+        override fun marked(who: Store.Student, mark: Store.Mark, face: Bitmap?) = Unit
         override fun sorry(title: String, detail: String, sound: Boolean) = Unit
         override fun connect(title: String, detail: String) = Unit
         override fun code(text: String) = Unit

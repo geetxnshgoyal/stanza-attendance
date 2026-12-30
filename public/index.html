@@ -2,27 +2,13 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f7ab1d">
-<title>Attendance portal</title>
-<link rel="icon" href="data:,"><link rel="stylesheet" href="/style.css">
+<meta name="theme-color" content="#004599">
+<title>Hostel attendance</title>
+<link rel="icon" href="/icon.svg"><link rel="stylesheet" href="/style.css">
 </head>
-<body class="kiosk">
-  <section class="view" id="view" aria-label="Camera">
-    <div class="cam" id="cam">
-      <video id="video" muted playsinline></video>
-      <div class="frame" id="frame"></div>
-      <div class="done" id="done" hidden><img id="donePhoto" alt="" hidden><svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="47"/><path d="M28 52l15 15 30-33"/></svg><strong id="doneName"></strong><span id="doneTime"></span></div>
-    </div>
-    <div class="prompt"><div id="prompt" role="status">Starting the camera</div><button class="btn" id="retry" hidden>Try again</button></div>
-  </section>
-  <section class="side">
-    <header><span id="company"></span><span class="links"><button id="full">Full screen</button><a href="/admin">Admin</a></span></header>
-    <div class="clock"><h1 class="now" id="now"></h1><p class="today" id="today"></p></div>
-    <article class="punch" id="punch" hidden><div class="badge" id="badge" aria-hidden="true"></div><div><h2 id="who"></h2><p id="room"></p><p class="note" id="note"></p></div></article>
-    <section class="readings" id="readings" hidden><h2 id="verdict">Test the real face check</h2><p id="hint">Look at the camera, then hold up a photo, a phone and a video. Nothing is marked here.</p><dl id="values"></dl></section>
-    <div class="marked"><h3 id="count"></h3><ul id="list"></ul></div>
-    <div class="join" id="join" hidden><p>New student?</p><a class="btn" href="/register">First-time registration</a></div>
-  </section>
-  <script src="/vendor/face-api.js"></script><script src="/vendor/onnxruntime/ort.wasm.min.js"></script><script src="/api.js"></script><script src="/real.js"></script><script src="/face.js"></script><script src="/kiosk.js"></script>
+<body>
+  <div id="app"></div>
+  <dialog id="dialog" aria-labelledby="title"></dialog>
+  <script src="/api.js"></script><script src="/qr.js"></script><script src="/face.js"></script><script src="/admin.js"></script>
 </body>
 </html>

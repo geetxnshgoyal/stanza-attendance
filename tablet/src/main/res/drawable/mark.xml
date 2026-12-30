@@ -2,5 +2,5 @@
 <!-- Corners around a tick: the face is found and marked. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
     <path android:strokeColor="#FFFFFF" android:strokeWidth="5" android:strokeLineCap="round" android:pathData="M31,43 V37 Q31,31 37,31 H43 M65,31 H71 Q77,31 77,37 V43 M77,65 V71 Q77,77 71,77 H65 M43,77 H37 Q31,77 31,71 V65" />
-    <path android:strokeColor="#FBC91F" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M42,55 L51,63 L67,45" />
+    <path android:strokeColor="#60C3AD" android:strokeWidth="8" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M42,55 L51,63 L67,45" />
 </vector>

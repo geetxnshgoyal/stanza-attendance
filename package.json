@@ -1,18 +1,25 @@
 {
-  "name": "face-attendance",
-  "version": "1.0.0",
+  "name": "stanza-attendance",
+  "version": "2.0.0",
   "private": true,
   "type": "module",
-  "description": "Face scan attendance with a local SQLite database",
+  "description": "Face scan attendance for hostels: a website for staff, tablets that scan, and emails to parents",
   "scripts": {
     "start": "node server.js",
-    "test": "node --test"
+    "test": "node --test",
+    "build": "node build.js",
+    "tablet": "node cable.js"
   },
   "engines": {
     "node": ">=22.13"
   },
   "dependencies": {
     "@vladmandic/face-api": "^1.7.15",
-    "nodemailer": "^11.4.1"
+    "nodemailer": "^11.4.1",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.6.4",
+    "firebase": "^13.5.1"
   }
 }

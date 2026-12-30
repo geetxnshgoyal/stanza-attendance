@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import '../public/real.js';
+import '../real.js';
 
 const good = { n: 16, real: 0.95, paper: 0.02, screen: 0.03, device: 0, move: 1.2, seconds: 1.5 };
 const says = (change, level) => { const v = Real.decide({ ...good, ...change }, level); return v.reason ? `${v.state} ${v.reason}` : v.state; };

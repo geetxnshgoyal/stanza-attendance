@@ -1,0 +1,10 @@
+node_modules/
+data/
+# The key that signs the tablet app is private. The app itself is too big for GitHub.
+tablet/stanza.keystore
+tablet/signing.properties
+tablet/stanza-tablet.apk
+tablet/build/
+tablet/.gradle/
+tablet/.kotlin/
+tablet/local.properties

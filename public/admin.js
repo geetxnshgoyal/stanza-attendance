@@ -1,11 +1,11 @@
 const app = document.getElementById('app'), dialog = document.getElementById('dialog');
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const today = () => { const d = new Date(); return new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10); };
-const longDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long' });
-const stClass = (s) => `st st-${s.split(' ')[0]}`;
+const longDate = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-IN', { weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC' });
+const moment = (t) => new Date(t).toLocaleString('en-IN', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', timeZone: 'Asia/Kolkata' });
 const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-let state, tab = 'add', date = today(), month = today().slice(0, 7);
-let adding = null, stream = null; // the student getting a new photo, and the camera while it is on
+const options = (list, chosen, first) => (first ? `<option value="">${first}</option>` : '') + list.map((o) => `<option value="${esc(o.id)}" ${o.id === chosen ? 'selected' : ''}>${esc(o.name)}</option>`).join('');
+let state, hostels = [], tab = 'day', date, month, only = null; // only: the hostel that is picked, null for all
+let adding = null, stream = null; // the student getting a face, and the camera while it is on
 let clocks = []; // what the page on screen repeats, stopped when another one opens
 
 // Runs a form's action, showing any problem inside the form.
@@ -14,303 +14,281 @@ function onSubmit(form, fn) {
     ev.preventDefault();
     const err = form.querySelector('.error'), btn = form.querySelector('[type=submit]');
     err.textContent = ''; btn.disabled = true;
-    try { await fn(Object.fromEntries(new FormData(form)), form); } catch (e) { err.textContent = e.message; } finally { btn.disabled = false; }
+    try { await fn(Object.fromEntries(new FormData(form)), form); } catch (e) { if (e.status === 401 && state?.me) return boot(); err.textContent = e.message; } finally { btn.disabled = false; }
   });
 }
-function openDialog(html) {
-  dialog.innerHTML = html; dialog.showModal();
-  dialog.querySelector('[data-close]')?.addEventListener('click', () => dialog.close());
+function openDialog(title, html, submit, work) {
+  dialog.innerHTML = `<form class="stack"><h2 id="title">${title}</h2>${html}<p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close ${/\?$/.test(title) ? 'autofocus' : ''}>${submit ? 'Cancel' : 'Close'}</button>${submit ? `<button class="btn" type="submit">${submit}</button>` : ''}</div></form>`;
+  dialog.querySelector('[data-close]').onclick = () => dialog.close();
+  if (work) onSubmit(dialog.querySelector('form'), async (v, form) => { await work(v, form); dialog.close(); await render(); });
+  else dialog.querySelector('form').onsubmit = (e) => e.preventDefault();
+  dialog.showModal();
 }
+const brand = '<p class="brand"><img src="/nst.svg" alt="Newton School of Technology" width="160" height="40"><img src="/stanza.svg" alt="Stanza Living" width="86" height="52"></p>';
+const newPassword = '<label>Password (at least 10 characters)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>';
 
 function gate() {
   const setup = state.needsSetup;
-  app.innerHTML = `<div class="gate"><form class="sheet stack">
-    <div><h1>${setup ? 'Set up attendance' : esc(state.company)}</h1><p class="sub">${setup ? 'Choose a PIN. You need it to see reports and manage students. It cannot be recovered, so keep it safe.' : 'Enter the admin PIN to continue.'}</p></div>
-    ${setup ? '<label>Company name<input name="company" value="Stanza" required maxlength="80"></label>' : ''}
-    <label>${setup ? 'Admin PIN (4 to 12 digits)' : 'Admin PIN'}<input name="pin" type="password" inputmode="numeric" required autocomplete="${setup ? 'new-password' : 'current-password'}"></label>
-    ${setup ? '<label>Repeat PIN<input name="again" type="password" inputmode="numeric" required autocomplete="new-password"></label>' : ''}
-    <p class="error" role="alert"></p>
-    <div class="foot">${setup ? '' : '<a class="btn plain" href="/">Back to the portal</a>'}<button class="btn" type="submit">${setup ? 'Finish setup' : 'Sign in'}</button></div>
-  </form></div>`;
-  const form = app.querySelector('form');
-  form.querySelector('input').focus();
-  onSubmit(form, async (v) => {
-    if (setup && v.pin !== v.again) throw new Error('The two PINs do not match.');
-    await api('POST', setup ? '/api/setup' : '/api/login', v);
-    tab = 'add';
-    await boot();
-  });
+  app.innerHTML = `<main class="gate"><form class="stack">${brand}
+    <h1>${setup ? 'Set up hostel attendance' : 'Hostel attendance'}</h1>
+    ${setup ? '<p class="sub">This makes the first admin login. The setup code is in the server\'s settings.</p><label>Setup code<input name="code" required autocomplete="off"></label><label>Your name<input name="name" required maxlength="80" autocomplete="name"></label>' : ''}
+    <label>Email<input name="email" type="email" required autocomplete="username"></label>
+    ${setup ? newPassword : '<label>Password<input name="password" type="password" required autocomplete="current-password"></label>'}
+    <p class="error" role="alert"></p><button class="btn big" type="submit">${setup ? 'Create login' : 'Sign in'}</button>
+    ${!setup && state.google ? '<button class="btn big quiet" type="button" id="google">Sign in with Google</button>' : ''}
+    ${setup ? '' : '<p class="sub">No login yet, or forgot the password? Ask your admin.</p>'}</form></main>`;
+  app.querySelector('input').focus();
+  onSubmit(app.querySelector('form'), async (v) => { await api('POST', setup ? '/api/setup' : '/api/login', v); tab = setup ? 'settings' : 'day'; await boot(); });
+  const g = app.querySelector('#google'); if (!g) return;
+  // To Google and back in this same window. state shows on the way back that it was this browser that asked.
+  g.onclick = () => { const mine = crypto.randomUUID(); sessionStorage.setItem('google', mine); location.href = `${state.google}/?state=${mine}`; };
+}
+/** Coming back from Google, see signin/signin.js. Gives what went wrong, if anything. */
+async function arrive() {
+  const back = new URLSearchParams(location.hash.slice(1)), mine = sessionStorage.getItem('google'); if (!back.has('token')) return '';
+  history.replaceState(null, '', '/'); sessionStorage.removeItem('google');
+  if (!mine || back.get('state') !== mine) return 'The Google sign-in was not started here. Try again.';
+  try { await api('POST', '/api/google', { token: back.get('token') }); return ''; } catch (e) { return e.message; }
 }
 
-const tabs = { add: 'Add student', day: 'Daily', month: 'Monthly', people: 'Students', tablet: 'Tablet', blocked: 'Security', settings: 'Settings' };
+const tabs = { day: 'Attendance', month: 'Monthly', people: 'Students', tablet: 'Tablets', blocked: 'Refused scans', settings: 'Settings' }, everyone = ['day', 'month'];
+let turn = 0;
 async function render() {
+  const mine = ++turn;
   stream?.getTracks().forEach((t) => t.stop()); stream = null; clocks.forEach(clearInterval); clocks = [];
-  app.innerHTML = `<header class="bar"><strong>${esc(state.company)}</strong><nav>${Object.entries(tabs).map(([k, v]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}>${v}</button>`).join('')}</nav><span class="away"><a href="/">Open portal</a><button id="logout">Sign out</button></span></header><main></main>`;
-  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; adding = null; render(); }));
-  app.querySelector('#logout').onclick = async () => { await api('POST', '/api/logout'); boot(); };
-  const main = app.querySelector('main');
-  try { await views[tab](main); } catch (e) {
+  const seen = Object.entries(tabs).filter(([k]) => state.me.admin || everyone.includes(k));
+  const main = document.createElement('main');
+  try { hostels = await api('GET', '/api/hostels'); await views[tab](main); } catch (e) {
     if (e.status === 401) return boot();
     main.innerHTML = `<p class="error" role="alert">${esc(e.message)}</p>`;
   }
+  if (mine !== turn) return; // another page was opened meanwhile
+  const from = scrollY;
+  app.innerHTML = `<header class="bar">${brand}<span class="away"><button id="me">${esc(state.me.name)}</button><button id="logout">Sign out</button></span><nav aria-label="Pages">${seen.map(([k, v]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}>${v}</button>`).join('')}</nav></header>`;
+  app.append(main); scrollTo(0, from);
+  app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; adding = null; render(); scrollTo(0, 0); }));
+  app.querySelector('#logout').onclick = async () => { await api('POST', '/api/logout').catch(() => {}); boot(); };
+  app.querySelector('#me').onclick = () => openDialog('Change your password', `<input type="email" hidden autocomplete="username" value="${esc(state.me.email)}"><label>Current password<input name="old" type="password" required autocomplete="current-password"></label>${newPassword}`, 'Change password', (v) => api('PUT', '/api/password', v));
 }
-const addPhoto = (e) => { adding = e; tab = 'add'; render(); };
-const noPeople = '<div class="empty"><h2>No students yet</h2><p>Add each student once with a photo, name and room number. After that, the attendance portal fills in this register.</p><button class="btn" id="first">Add student</button></div>';
-const wireFirst = (el) => { const b = el.querySelector('#first'); if (b) b.onclick = () => addPhoto(null); };
+const picker = () => hostels.length > 1 ? `<select id="only" aria-label="Hostel">${options(hostels, only, 'All hostels')}</select>` : '';
+const wirePicker = (el) => { const s = el.querySelector('#only'); if (s) s.onchange = () => { only = Number(s.value) || null; render(); }; };
+const face = (s) => s.face ? `<img src="/api/students/${s.id}/photo?v=${s.face}" alt="" loading="lazy">` : '<i></i>';
 
 const views = {
-  // Adds a student from photos or with the camera. With a student in adding, replaces their photo and face.
-  async add(el) {
-    const who = adding, verb = who ? 'Save photo' : 'Add student';
-    el.innerHTML = `<div class="head"><div><h1>${who ? `New photo for ${esc(who.name)}` : 'Add a student'}</h1><p>Upload a clear photo taken from the front, or scan the student's face now.</p></div></div>
-      <form class="add"><div class="stack">
-        <div class="pair"><label>Name<input name="name" value="${esc(who?.name)}" ${who ? 'readonly' : ''} required maxlength="80" autocomplete="off" autocapitalize="words"></label>
-        <label>Room No<input name="room" value="${esc(who?.room)}" ${who ? 'readonly' : ''} required maxlength="20" autocomplete="off" autocapitalize="characters"></label></div>
-        ${who ? '' : '<label>Parent\'s email<small>Optional. Gets an email when this student has no attendance for a day.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off"></label>'}
-        <div class="how" role="radiogroup" aria-label="How to add the face"><label><input type="radio" name="how" value="photo" checked><span>Upload photo</span></label><label><input type="radio" name="how" value="live"><span>Scan live</span></label></div>
-        <div id="byPhoto"><label class="drop"><input type="file" accept="image/*" multiple><strong>Choose photos</strong><small>JPG or PNG with only this student in it. Two or three photos make scanning more reliable.</small></label><ul class="shots" id="shots"></ul></div>
-        <p class="sub">Only add students who agreed to their photo and face data being stored on this computer.</p>
-        <p class="error" role="alert"></p>
-        <button class="btn big" type="submit">${verb}</button>
-      </div>
-      <section class="view" id="view" aria-label="Camera" hidden><div class="cam" id="cam"><video id="video" muted playsinline></video><div class="frame" id="frame"></div></div><div class="prompt"><div id="prompt" role="status"></div></div></section></form>`;
-    const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop');
-    const live = () => form.elements.how.value === 'live', here = () => form.isConnected;
-    let photos = [];
-
-    const showPhotos = () => {
-      el.querySelector('#shots').innerHTML = photos.map((p, i) => `<li><img src="${p.photo}" alt="Photo ${i + 1}"><button type="button" class="btn plain" data-i="${i}">Remove</button></li>`).join('');
-      el.querySelectorAll('#shots [data-i]').forEach((b) => (b.onclick = () => { photos.splice(b.dataset.i, 1); showPhotos(); }));
-    };
-    async function take(list) {
-      err.textContent = ''; send.disabled = true; drop.classList.add('busy');
-      const say = drop.querySelector('strong'), usual = say.textContent;
-      try {
-        say.textContent = 'Checking the photo';
-        await Face.load();
-        for (const file of [...list].slice(0, 3)) {
-          const p = await Face.upload(file, state.old);
-          if (photos[0] && Face.distance(photos[0].shots[0], p.shots[0]) > Face.SAME) throw new Error(`${file.name} looks like a different person. Use photos of one student.`);
-          photos = [...photos, p].slice(-3); showPhotos();
-        }
-      } catch (e) { err.textContent = e.message; }
-      finally { say.textContent = usual; send.disabled = false; drop.classList.remove('busy'); files.value = ''; }
-    }
-    files.onchange = () => take(files.files);
-    drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
-    drop.ondragleave = () => drop.classList.remove('over');
-    drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files]); };
-
-    async function camera() {
-      try {
-        Stage.say('Starting the camera');
-        const s = await Face.camera(view.querySelector('video'));
-        if (!here() || !live()) return s.getTracks().forEach((t) => t.stop());
-        stream = s; Stage.say('Loading face recognition');
-        await Face.load();
-        if (here()) Stage.say('Ready. Ask the student to look at the camera.');
-      } catch (e) { if (here()) Stage.say(e.message, 'bad'); throw e; }
-    }
-    form.querySelectorAll('[name=how]').forEach((r) => (r.onchange = async () => {
-      err.textContent = ''; view.hidden = !live(); el.querySelector('#byPhoto').hidden = live(); send.textContent = live() ? (who ? 'Scan face and save' : 'Scan face and add') : verb;
-      stream?.getTracks().forEach((t) => t.stop()); stream = null;
-      if (live()) { send.disabled = true; await camera().catch(() => {}); send.disabled = false; } // the camera view shows what went wrong
-    }));
-
-    onSubmit(form, async ({ name, room, parent_email }) => {
-      if (!who) await api('POST', '/api/register/check', { name, room, parent_email });
-      let face;
-      if (live()) {
-        if (stream?.getVideoTracks()[0].readyState !== 'live') await camera();
-        view.scrollIntoView({ block: 'center' });
-        face = await Stage.capture(state.realCheck, state.old);
-        Stage.follow(null); Stage.progress(0);
-      } else {
-        if (!photos.length) throw new Error('Choose at least one photo first.');
-        face = { descriptors: photos.flatMap((p) => p.shots), old: photos[0].old, photo: photos[0].photo };
-      }
-      if (!here()) return;
-      const { alike } = await (who ? api('PUT', `/api/employees/${who.id}/face`, face) : api('POST', '/api/employees', { name, room, parent_email, agree: true, ...face }));
-      stream?.getTracks().forEach((t) => t.stop()); stream = null; adding = null;
-      el.innerHTML = `<div class="added" role="status"><img src="${face.photo}" alt=""><div><h1>${esc(name)}</h1><p>Room ${esc(room)}</p><p><strong>${who ? 'Photo saved.' : 'Added.'}</strong> They can mark attendance at the portal now.</p>${alike ? `<p>Looks a lot like ${esc(alike)}. If they are the same person, remove one of them under Students.</p>` : ''}<button class="btn" id="more">Add another student</button></div></div>`;
-      el.querySelector('#more').onclick = () => addPhoto(null);
-    });
-  },
-
+  // One day: who is marked and who is not, side by side.
   async day(el) {
-    const rows = await api('GET', `/api/day?date=${date}`);
-    const n = (s) => rows.filter((r) => r.status === s).length, came = rows.filter((r) => r.marked_at).length;
-    const bits = ['Late', 'Absent', 'Not marked yet'].filter(n).map((k) => `${n(k)} ${k.toLowerCase()}`).join(', ');
-    el.innerHTML = `<div class="head"><div><h1>${longDate(date)}</h1><p>${rows.length ? `${came} of ${rows.length} marked${bits && `. ${bits}`}.` : 'Nobody on the register for this day.'}</p></div>
-      <div class="tools"><input type="date" aria-label="Date" value="${date}" max="${today()}"></div></div>` +
-      (rows.length ? `<div class="scroll"><table class="cards brief"><thead><tr><th>Student</th><th>Room No</th><th>Marked at</th><th>Status</th><th></th></tr></thead><tbody>${rows.map((r, i) => `<tr>
-        <td class="main"><strong>${esc(r.name)}</strong></td><td data-k="Room No">${esc(r.room)}</td><td data-k="Marked at">${clock(r.marked_at) || '–'}</td>
-        <td data-k="Status"><span class="${stClass(r.status)}">${r.status}</span>${r.corrected ? ' <span class="sub">corrected</span>' : ''}${r.mail ? `<br><span class="sub">${r.mail.sent_at ? `Parent emailed at ${clock(r.mail.sent_at.slice(11))}` : r.mail.problem === 'none' ? 'No parent email saved' : `Parent not emailed. ${esc(r.mail.problem)}`}</span>` : ''}</td>
-        <td class="act"><button class="btn plain" data-i="${i}" aria-label="Correct ${esc(r.name)}">Correct</button></td></tr>`).join('')}</tbody></table></div>` : date === today() ? noPeople : '');
-    el.querySelector('input').onchange = (e) => { if (e.target.value) { date = e.target.value; render(); } };
-    el.querySelectorAll('[data-i]').forEach((b) => (b.onclick = () => correctForm(rows[b.dataset.i])));
-    wireFirst(el);
+    const { students, silent, mail } = await api('GET', `/api/day?date=${date}`), list = students.filter((s) => !only || s.hostel_id === only);
+    const came = list.filter((s) => s.at).sort((a, b) => (a.at < b.at ? 1 : -1)), not = list.filter((s) => !s.at), absent = not.filter((s) => s.status === 'Absent'), open = absent.filter((s) => s.mailable && s.mail?.state !== 'sent' && s.mail?.state !== 'sending');
+    const today = date === state.today, shown = hostels.filter((h) => !only || h.id === only);
+    const row = (s) => `<li data-find="${esc(`${s.name} ${s.room}`.toLowerCase())}">${face(s)}<div><strong>${esc(s.name)}</strong><span>${esc(s.hostel)}, room ${esc(s.room)}</span>${s.mail ? `<span class="${s.mail.state === 'failed' ? 'bad' : ''}">${s.mail.state === 'sent' ? `Parent emailed ${moment(s.mail.at)}` : s.mail.state === 'failed' ? `Email failed. ${esc(s.mail.problem)}` : 'Sending the email'}</span>` : s.status === 'Absent' && !s.mailable ? '<span>No parent email saved</span>' : ''}</div>
+      <b>${s.at ? clock(s.at) : s.status === 'Absent' ? 'Absent' : ''}${s.corrected ? '<small>corrected</small>' : ''}</b>${state.me.admin ? `<button class="btn plain" data-correct="${s.id}" aria-label="Correct ${esc(s.name)}">Correct</button>` : ''}</li>`;
+    el.innerHTML = `<div class="head"><div><h1>${today ? 'Today, ' : ''}${longDate(date)}</h1><p>${new Set(shown.map((h) => h.opens + h.closes)).size === 1 ? `${clock(shown[0].opens)} to ${clock(shown[0].closes)}` : shown.map((h) => `${esc(h.name)} ${clock(h.opens)} to ${clock(h.closes)}`).join(', ')}</p></div>
+      <div class="tools">${picker()}<input type="date" aria-label="Date" value="${date}" max="${state.today}"><input type="search" placeholder="Search name or room" aria-label="Search name or room"></div></div>
+      ${list.length ? `<div class="meter" role="img" aria-label="${came.length} of ${list.length} marked"><i style="flex:${came.length}"></i><i style="flex:${not.length}"></i></div>
+      <div class="two"><section class="came"><header><h2>${came.length} marked</h2></header>${came.length ? `<ul>${came.map(row).join('')}</ul>` : '<p class="none">Nobody yet.</p>'}</section>
+      <section class="not"><header><h2>${not.length} not marked</h2>${absent.length ? `<button class="btn" id="mail" ${open.length ? '' : 'disabled'}>${open.length ? `Email ${plural(open.length, 'parent')}` : 'All emails sent'}</button>` : ''}</header>${not.length ? `<ul>${not.map(row).join('')}</ul>` : '<p class="none">Everyone is marked.</p>'}</section></div>`
+        : `<div class="empty"><h2>No students for this day</h2><p>${state.me.admin ? 'Add students first. They appear here from that day on.' : 'Students appear here once an admin has added them.'}</p>${state.me.admin ? '<button class="btn" id="first">Add students</button>' : ''}</div>`}`;
+    wirePicker(el);
+    el.querySelector('[type=date]').onchange = (e) => { if (e.target.value) { date = e.target.value; render(); } };
+    const find = el.querySelector('[type=search]'); find.oninput = () => el.querySelectorAll('[data-find]').forEach((li) => { li.hidden = !li.dataset.find.includes(find.value.trim().toLowerCase()); });
+    el.querySelectorAll('[data-correct]').forEach((b) => (b.onclick = () => correctForm(list.find((s) => s.id === Number(b.dataset.correct)))));
+    const send = el.querySelector('#mail'); if (send) send.onclick = () => mailForm(open, absent, silent.filter((t) => shown.some((h) => h.name === t.hostel)), came.length, mail);
+    const first = el.querySelector('#first'); if (first) first.onclick = () => { tab = 'people'; render(); };
+    // Live while attendance runs. Outside of that nothing changes, and the database can sleep.
+    if (today) clocks.push(setInterval(() => { if (!document.hidden && !dialog.open && !find.value && document.activeElement?.closest('main') == null && running()) render(); }, 15_000));
   },
 
   async month(el) {
-    const { dates, people } = await api('GET', `/api/month?month=${month}`);
-    const letter = { Present: 'P', Late: 'L', Absent: 'A', Off: 'O', 'Not marked yet': '', '': '' };
-    const rate = (p) => { const came = p.days.filter((d) => d.marked_at).length, all = came + p.days.filter((d) => d.status === 'Absent').length; return all ? `${Math.round(100 * came / all)}%` : ''; };
-    const title = new Date(`${month}-15T12:00:00`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
-    el.innerHTML = `<div class="head"><div><h1>${title}</h1></div><div class="tools"><input type="month" aria-label="Month" value="${month}" max="${today().slice(0, 7)}">
-      ${people.length ? `<a class="btn" href="/api/export.csv?month=${month}">Download for Excel</a>` : ''}</div></div>` +
-      (people.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Student</th><th class="tot">Marked</th><th class="tot">Absent</th><th class="tot">Late</th><th class="tot">Rate</th>${dates.map((d) => `<th>${Number(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${people.map((p) => `<tr><td><strong>${esc(p.name)}</strong> <span class="sub">${esc(p.room)}</span></td><td class="tot">${p.days.filter((d) => d.marked_at).length}</td><td class="tot">${p.days.filter((d) => d.status === 'Absent').length}</td><td class="tot">${p.days.filter((d) => d.status === 'Late').length}</td><td class="tot">${rate(p)}</td>${p.days.map((d) => `<td class="${stClass(d.status)}" title="${esc([longDate(d.date), d.status, clock(d.marked_at)].filter(Boolean).join(', '))}">${letter[d.status]}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
-        <p class="key">P present, L late, A absent, O weekly off</p>` : '<div class="empty"><h2>No attendance for this month</h2><p>Pick another month, or register students first.</p></div>');
-    el.querySelector('input').onchange = (e) => { if (/^\d{4}-\d\d$/.test(e.target.value)) { month = e.target.value; render(); } };
+    const { dates, people } = await api('GET', `/api/month?month=${month}`), list = people.filter((s) => !only || s.hostel_id === only), sum = (s, k) => s.days.filter((d) => d.status === k).length;
+    const title = new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }), letter = { Marked: '✓', Absent: 'A' };
+    el.innerHTML = `<div class="head"><div><h1>${title}</h1><p>✓ marked, A absent</p></div><div class="tools">${picker()}<input type="month" aria-label="Month" value="${month}" max="${state.today.slice(0, 7)}">${list.length ? `<a class="btn" href="/api/export.csv?month=${month}">Download for Excel</a>` : ''}</div></div>
+      ${list.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Student</th><th>Marked</th><th>Absent</th>${dates.map((d) => `<th>${Number(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${list.map((s) => `<tr><td><strong>${esc(s.name)}</strong> <span class="sub">${esc(s.room)}</span></td><td>${sum(s, 'Marked')}</td><td>${sum(s, 'Absent')}</td>${s.days.map((d) => `<td class="${d.status === 'Marked' ? 'yes' : d.status === 'Absent' ? 'no' : ''}" title="${esc([longDate(d.date), d.status, clock(d.at)].filter(Boolean).join(', '))}">${letter[d.status] ?? ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>No attendance for this month</h2><p>Pick another month.</p></div>'}`;
+    wirePicker(el);
+    el.querySelector('[type=month]').onchange = (e) => { if (/^\d{4}-\d\d$/.test(e.target.value)) { month = e.target.value; render(); } };
   },
 
   async people(el) {
-    const rows = await api('GET', '/api/employees');
-    el.innerHTML = `<div class="head"><div><h1>Students</h1>${rows.length ? `<p>${plural(rows.length, 'student')}, ${rows.filter((r) => r.faces).length} with a registered face</p>` : ''}</div>${rows.length ? '<div class="tools"><input type="search" placeholder="Search name or room" aria-label="Search name or room"><button class="btn" id="first">Add student</button></div>' : ''}</div>` +
-      (rows.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Student</th><th>Room No</th><th>Parent's email</th><th>Joined</th><th></th></tr></thead><tbody>${rows.map((r, i) => `<tr data-find="${esc(`${r.name} ${r.room}`.toLowerCase())}"><td class="main who">${r.photo ? `<img src="/api/employees/${r.id}/photo" alt="">` : '<i></i>'}<strong>${esc(r.name)}</strong></td><td data-k="Room No">${esc(r.room)}</td><td data-k="Parent's email" class="mail">${esc(r.parent_email) || '–'}</td><td data-k="Joined">${esc(r.joined)}</td>
-        <td class="act"><button class="btn ${r.faces ? 'plain' : ''}" data-photo="${i}">${r.photo ? 'New photo' : 'Add photo'}</button><button class="btn plain" data-edit="${i}">Edit</button><button class="btn plain danger" data-del="${i}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : noPeople);
-    el.querySelectorAll('[data-photo]').forEach((b) => (b.onclick = () => addPhoto(rows[b.dataset.photo])));
-    el.querySelectorAll('[data-edit]').forEach((b) => (b.onclick = () => employeeForm(rows[b.dataset.edit])));
-    el.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => removeForm(rows[b.dataset.del])));
-    const find = el.querySelector('[type=search]');
-    if (find) find.oninput = () => el.querySelectorAll('[data-find]').forEach((tr) => { tr.hidden = !tr.dataset.find.includes(find.value.trim().toLowerCase()); });
-    wireFirst(el);
+    if (adding) return addView(el);
+    const all = await api('GET', '/api/students'), list = all.filter((s) => !only || s.hostel_id === only), faceless = list.filter((s) => !s.face);
+    el.innerHTML = `<div class="head"><div><h1>Students</h1><p>${plural(list.length, 'student')}${faceless.length ? `. ${faceless.length} without a face cannot scan yet` : ''}.</p></div><div class="tools">${picker()}<input type="search" placeholder="Search name or room" aria-label="Search name or room"><button class="btn quiet" id="paste">Paste a list</button><button class="btn" id="add">Add student</button></div></div>
+      ${list.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Student</th><th>Hostel</th><th>Room</th><th>Parent's email</th><th></th></tr></thead><tbody>${[...faceless, ...list.filter((s) => s.face)].map((s) => `<tr data-find="${esc(`${s.name} ${s.room}`.toLowerCase())}"><td class="main who">${face(s)}<strong>${esc(s.name)}</strong></td><td data-k="Hostel">${esc(s.hostel)}</td><td data-k="Room">${esc(s.room)}</td><td data-k="Parent's email" class="mail">${esc(s.parent_email) || '–'}</td>
+        <td class="act"><button class="btn ${s.face ? 'plain' : ''}" data-face="${s.id}">${s.face ? 'New photo' : 'Add face'}</button><button class="btn plain" data-edit="${s.id}">Edit</button><button class="btn plain danger" data-del="${s.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>No students yet</h2><p>Paste the whole list from Excel first, then add each face. Or add students one by one.</p></div>'}`;
+    wirePicker(el);
+    const on = (k, fn) => el.querySelectorAll(`[data-${k}]`).forEach((b) => (b.onclick = () => fn(all.find((s) => s.id === Number(b.dataset[k])))));
+    on('face', (s) => { adding = s; render(); }); on('edit', studentForm); on('del', removeForm);
+    el.querySelector('#add').onclick = () => { adding = {}; render(); }; el.querySelector('#paste').onclick = pasteForm;
+    const find = el.querySelector('[type=search]'); find.oninput = () => el.querySelectorAll('[data-find]').forEach((tr) => { tr.hidden = !tr.dataset.find.includes(find.value.trim().toLowerCase()); });
   },
 
-  // The tablet at the reception: its password, how to add one, and what the connected ones say about themselves.
   async tablet(el) {
-    const first = await api('GET', '/api/tablets'), passwordFields = '<label>Tablet password (6 to 12 digits)<input name="password" type="password" inputmode="numeric" pattern="[0-9]{6,12}" title="6 to 12 digits" required autocomplete="new-password"></label><label>Repeat it<input name="again" type="password" inputmode="numeric" required autocomplete="new-password"></label>';
-    const savePassword = async (v) => { if (v.password !== v.again) throw new Error('The two passwords do not match.'); await api('PUT', '/api/tablets/password', { password: v.password }); };
-    el.innerHTML = `<div class="head"><div><h1>Reception tablet</h1><p>It scans by itself, then shows and says the student's name. While this computer is off it keeps going, and sends its marks later.</p>${first.password ? '<p>To change its volume or Wi-Fi, or to close the app, hold a finger on its screen for three seconds and type the tablet password.</p>' : ''}</div>${first.password ? '<div class="tools"><button class="btn plain" id="change">Change tablet password</button></div>' : ''}</div>`;
-    if (!first.password) {
-      el.insertAdjacentHTML('beforeend', `<form class="sheet stack"><h2>First, choose a tablet password</h2><p>Nobody can close, change or remove the app on the tablet without it. It is not your admin PIN.</p>${passwordFields}<p class="error" role="alert"></p><div class="foot"><button class="btn" type="submit">Save password</button></div></form>`);
-      return onSubmit(el.querySelector('form'), async (v) => { await savePassword(v); await render(); });
-    }
-    el.insertAdjacentHTML('beforeend', `<div id="tablets"></div><div class="ways">
-      <section class="way"><h2>Set up by cable</h2><p>Installs the app, locks the tablet and connects it. Android lets an app block closing and removing only if it is set up this way.</p>
-        <ol><li>Take a new or reset tablet. Before you reset one, remove its Google or Samsung account under Settings, Accounts.</li><li>Switch it on, join the same Wi-Fi as this computer and skip every sign-in. Do not set a screen lock.</li><li>Under Settings, About tablet, tap Build number seven times. Then turn on USB debugging under Developer options.</li><li>Plug it into this computer and tap Allow on the tablet.</li></ol>
-        <ul class="steps" role="status" hidden></ul><p class="error" role="alert"></p><button class="btn" id="cable">Set up the tablet</button></section>
-      <section class="way"><h2>Without a cable</h2><p>Quicker, to try it out. People can still leave the app and remove it in Android's settings.</p>
-        <ol><li>Copy the app file to the tablet, for example with a USB stick, and open it there to install it.</li><li>Open the app and hold the tablet's front camera in front of the code.</li></ol>
-        <div class="tools"><a class="btn" href="/api/tablet.apk" download>Save the app file</a><button class="btn" id="code">Show the code</button></div></section></div>`);
-    const list = el.querySelector('#tablets'), steps = el.querySelector('.steps'), trouble = el.querySelector('.way .error'), go = el.querySelector('#cable');
-    let pairing = null;
-    const show = ({ problem, tablets, unknown, cable }) => {
-      const ago = (t) => { const s = (Date.now() - t) / 1000, d = new Date(t); return s < 60 ? 'Now' : `${d.toDateString() === new Date().toDateString() ? '' : `${d.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })}, `}${clock(d.toTimeString().slice(0, 8))}`; };
-      const known = tablets.filter((t) => t.seen);
-      const html = (problem ? `<p class="error" role="alert">${esc(problem)}</p>` : '') + (known.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Tablet</th><th>Protection</th><th>Last contact</th><th>Battery</th><th>Students</th><th></th></tr></thead><tbody>${known.map((t) => `<tr><td class="main"><strong>${esc(t.name)}</strong>${t.pin ? '<br><span class="sub">Has a screen lock. Remove it, or it stops there after a restart.</span>' : ''}</td><td data-k="Protection"><span class="st st-${t.locked ? 'Present' : 'Late'}">${t.locked ? 'Locked' : 'Not locked'}</span></td><td data-k="Last contact">${t.removed ? 'Disconnects at its next contact' : ago(t.seen)}</td><td data-k="Battery"><span class="${t.battery < 25 && !t.power ? 'st st-Late' : ''}">${Number(t.battery)}%${t.power ? ', charging' : ''}</span></td><td data-k="Students">${Number(t.students)}</td><td class="act">${t.removed ? '' : `<button class="btn plain danger" data-off="${t.id}" data-name="${esc(t.name)}">Disconnect</button>`}</td></tr>`).join('')}</tbody></table></div>` : '')
-        + (unknown.length ? `<p class="hint"><strong>${esc(new Intl.ListFormat('en').format(unknown))}</strong> ${unknown.length === 1 ? 'has' : 'have'} to scan once more at the portal on this computer, or get a new photo. Then the tablet knows them too.</p>` : '');
-      if (list.dataset.html !== html) { // only when something changed, so that a button does not vanish under the mouse
-        list.innerHTML = list.dataset.html = html;
-        list.querySelectorAll('[data-off]').forEach((b) => (b.onclick = () => disconnectForm(b.dataset.off, b.dataset.name)));
+    const first = await api('GET', '/api/tablets'); let pairing = null;
+    const bypass = '<label>Bypass code (6 to 12 digits)<input name="password" type="password" inputmode="numeric" pattern="[0-9]{6,12}" title="6 to 12 digits" required autocomplete="off"></label><label>Repeat it<input name="again" type="password" inputmode="numeric" required autocomplete="off"></label>';
+    const save = async (v) => { if (v.password !== v.again) throw new Error('The two codes do not match.'); await api('PUT', '/api/tablets/password', { password: v.password }); };
+    el.innerHTML = `<div class="head"><div><h1>Tablets</h1><p>One for each hostel. They only scan. To leave the app, hold a finger on its screen for three seconds and type the bypass code.</p></div>${first.password ? '<div class="tools"><button class="btn quiet" id="change">Change bypass code</button></div>' : ''}</div>
+      ${first.password ? `<div class="halls">${hostels.map((h) => `<section data-hall="${h.id}"></section>`).join('')}</div><p class="sub">New tablet? Install the app with the cable first, see "Tablets" in README.md. Tablets check for changes every half hour, and every 15 seconds while attendance runs.</p>` : `<form class="sheet stack"><h2>First, choose a bypass code</h2><p>Nobody can close, change or remove the app on a tablet without it.</p>${bypass}<p class="error" role="alert"></p><button class="btn" type="submit">Save bypass code</button></form>`}`;
+    if (!first.password) return onSubmit(el.querySelector('form'), async (v) => { await save(v); await render(); });
+    el.querySelector('#change').onclick = () => openDialog('Change the bypass code', `<p>Connected tablets take it over at their next contact.</p>${bypass}`, 'Save bypass code', save);
+    const show = ({ tablets }) => {
+      for (const h of hostels) {
+        const box = el.querySelector(`[data-hall="${h.id}"]`), html = `<h2>${esc(h.name)}</h2>${tablets.filter((t) => t.hostel_id === h.id).map(({ id, seen, removed, about: a }) => `<div class="device"><strong>${esc(a.name)}</strong><dl><dt>Exit</dt><dd class="${a.locked ? '' : 'bad'}">${a.locked ? 'Locked' : 'Not locked. Set it up by cable.'}</dd><dt>Last contact</dt><dd>${removed ? 'Disconnects at its next contact' : moment(seen)}</dd><dt>Battery</dt><dd class="${a.battery < 25 && !a.power ? 'bad' : ''}">${Number(a.battery)}%${a.power ? ', charging' : ''}</dd></dl>${removed ? '' : `<button class="btn plain danger" data-off="${esc(id)}" data-name="${esc(a.name)}">Disconnect</button>`}</div>`).join('') || '<p class="none">No tablet connected.</p>'}<button class="btn quiet" data-code>Connect a tablet</button>`;
+        if (box.dataset.html === html) continue; // only when something changed, so that a button does not vanish under the mouse
+        box.innerHTML = box.dataset.html = html;
+        box.querySelectorAll('[data-off]').forEach((b) => (b.onclick = () => openDialog(`Disconnect ${esc(b.dataset.name)}?`, '<p>The tablet forgets the students and stops scanning at its next contact. Attendance it already sent stays.</p>', 'Disconnect', () => api('DELETE', `/api/tablets/${b.dataset.off}`))));
+        box.querySelector('[data-code]').onclick = async () => {
+          const { id, code } = await api('POST', '/api/tablets', { hostel_id: h.id }); let n = 0; pairing = id;
+          openDialog(`Connect a tablet to ${esc(h.name)}`, '<div class="code"></div><p>Hold the tablet\'s front camera in front of this code. It works for 15 minutes and for one tablet.</p>');
+          const draw = () => { const c = dialog.querySelector('.code'); if (c) c.innerHTML = qr(code, n++ % 4); };
+          draw(); clocks.push(setInterval(draw, 2500), setInterval(async () => { if (!dialog.open || !pairing) return; const now = await api('GET', '/api/tablets').catch(() => null); if (now) show(now); if (now?.tablets.some((t) => t.id === pairing)) { pairing = null; dialog.close(); } }, 2000));
+        };
       }
-      steps.hidden = !cable; trouble.textContent = cable?.problem ?? ''; go.disabled = Boolean(cable && !cable.problem && cable.step < 4); go.textContent = !cable ? 'Set up the tablet' : go.disabled ? 'Setting up' : cable.problem ? 'Try again' : 'Set up another tablet';
-      if (cable) steps.innerHTML = [`${cable.name ? `Found ${cable.name}` : 'Look for the tablet'}`, 'Install the app, up to two minutes', cable.open && cable.step > 2 ? `Not locked. ${cable.open}` : 'Lock the tablet', 'Connect it to this computer'].map((t, i) => `<li class="${i === 2 && cable.open && cable.step > 2 ? 'failed' : i < cable.step ? 'ready' : i === cable.step && !cable.problem ? 'busy' : ''}">${esc(i === cable.step && cable.note ? cable.note : t)}</li>`).join('');
-      if (pairing && known.some((t) => t.id === pairing)) { pairing = null; dialog.close(); }
     };
-    const look = async () => { try { show(await api('GET', '/api/tablets')); } catch (e) { if (e.status === 401) boot(); } };
-    show(first); clocks.push(setInterval(look, 1500));
-    go.onclick = async () => { trouble.textContent = ''; go.disabled = true; try { await api('POST', '/api/tablets/cable', {}); } catch (e) { trouble.textContent = e.message; } await look(); };
-    el.querySelector('#change').onclick = () => {
-      openDialog(`<h2>Change the tablet password</h2><form class="stack"><p>Connected tablets take it over at their next contact.</p>${passwordFields}<p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close>Cancel</button><button class="btn" type="submit">Save password</button></div></form>`);
-      onSubmit(dialog.querySelector('form'), async (v) => { await savePassword(v); dialog.close(); });
-    };
-    el.querySelector('#code').onclick = async () => {
-      const { id, code } = await api('POST', '/api/tablets', {}); let n = 0; pairing = id;
-      openDialog('<h2>Connect a tablet</h2><div class="code"></div><p>Hold the tablet\'s front camera in front of this code. It works for 15 minutes and for one tablet.</p><div class="foot"><button type="button" class="btn plain" data-close>Close</button></div>');
-      const draw = () => { const box = dialog.querySelector('.code'); if (box) box.innerHTML = qr(code, n++ % 4); };
-      draw(); clocks.push(setInterval(draw, 2500));
-    };
+    show(first);
   },
 
   async blocked(el) {
-    const rows = await api('GET', '/api/blocked'), part = (v) => `${Math.round(v * 100)}%`;
-    const why = { screen: 'Phone or screen', photo: 'Printed photo', unsure: 'Could not confirm a real face' };
-    const old = { photo: 'Photo or screen', slow: 'Action too slow', wrong: 'Wrong action', lost: 'Face left the camera', changed: 'Face changed', many: 'More than one person' }; // from the action check
-    const read = (r) => { if (!r.detail) return `Skin ${part(r.score ?? 0)}`; const d = JSON.parse(r.detail); return `Skin ${part(d.real)}, movement ${d.move.toFixed(1)}${d.device > 0 ? `, phone or print ${part(d.device)}` : ''}`; };
-    el.innerHTML = `<div class="head"><div><h1>Security</h1><p>Faces the real face check refused. If a real student is here, the readings show why.</p></div><a class="btn" href="/?test">Test the check</a></div>` +
-      (rows.length ? `<div class="scroll"><table class="cards"><thead><tr><th>When</th><th>Matched to</th><th>Seen as</th><th>Tries</th><th>Readings</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="main">${longDate(r.at.slice(0, 10))}, ${clock(r.at.slice(11))}</td><td data-k="Matched to">${r.name ? `<strong>${esc(r.name)}</strong> <span class="sub">${esc(r.room)}</span>` : 'Nobody registered'}</td><td data-k="Seen as">${r.detail ? why[r.reason] : old[r.reason]}</td><td data-k="Tries">${r.tries}</td><td data-k="Readings">${read(r)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>Nothing refused</h2><p>Photos, phones and screens held up to the camera appear here with the time and the student they matched.</p></div>');
+    const rows = await api('GET', '/api/blocked'), part = (v) => `${Math.round(v * 100)}%`, why = { screen: 'Phone or screen', photo: 'Printed photo', unsure: 'Could not confirm a real face' };
+    el.innerHTML = `<div class="head"><div><h1>Refused scans</h1><p>Someone held up a photo or a phone, or the tablet could not be sure. No pictures are kept.</p></div></div>
+      ${rows.length ? `<div class="scroll"><table class="cards"><thead><tr><th>When</th><th>Hostel</th><th>Looked like</th><th>Seen as</th><th>Tries</th><th>Readings</th></tr></thead><tbody>${rows.map((r) => `<tr><td class="main">${moment(r.at)}</td><td data-k="Hostel">${esc(r.hostel)}</td><td data-k="Looked like">${r.name ? `<strong>${esc(r.name)}</strong> <span class="sub">${esc(r.room)}</span>` : 'Nobody registered'}</td><td data-k="Seen as">${why[r.reason]}</td><td data-k="Tries">${r.tries}</td><td data-k="Readings">Skin ${part(r.detail.real)}, movement ${r.detail.move.toFixed(1)}</td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>Nothing refused</h2><p>Photos and phones held up to a tablet appear here.</p></div>'}`;
   },
 
   async settings(el) {
-    const [s, m] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/mail')]);
-    el.innerHTML = `<div class="head"><h1>Settings</h1></div><form class="sheet stack">
-      <label>Company name<input name="company" value="${esc(s.company)}" required maxlength="80"></label>
-      <label>Shift starts<input type="time" name="shift_start" value="${s.shift_start}" required></label>
-      <label>Late after (minutes)<input type="number" name="grace_minutes" value="${s.grace_minutes}" min="0" max="240" required></label>
-      <fieldset><legend>Weekly off</legend><div class="days">${['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].map((d, i) => `<label class="check"><input type="checkbox" name="off" value="${i}" ${s.weekly_off.includes(i) ? 'checked' : ''}>${d}</label>`).join('')}</div></fieldset>
-      <label>Face matching<select name="matching">${[['strict', 'Strict: fewer mix-ups, more retries'], ['normal', 'Normal'], ['relaxed', 'Relaxed: fewer retries, more mix-ups']].map(([v, t]) => `<option value="${v}" ${v === s.matching ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      <label>Real face check<small>Refuses photos, phones and screens. Students only look at the camera.</small><select name="real_check">${[['normal', 'Normal'], ['strict', 'Strict: slower, may refuse real students in poor light'], ['off', 'Off: photos can mark attendance']].map(([v, t]) => `<option value="${v}" ${v === s.real_check ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
-      <label class="check"><input type="checkbox" name="self_register" ${s.self_register ? 'checked' : ''}><span>Let students register themselves<br><small>Turn this off once everyone is registered, so only you can add students.</small></span></label>
-      <p class="error" role="alert"></p><div class="foot"><span id="saved" role="status" class="sub"></span><button class="btn" type="submit">Save settings</button></div></form>
-      <p class="key">New rules apply to scans from now on. Saved days do not change.</p><section id="mail"></section>`;
-    mailForm(el.querySelector('#mail'), m);
-    onSubmit(el.querySelector('form'), async (v, form) => {
-      const next = await api('PUT', '/api/settings', { ...v, weekly_off: new FormData(form).getAll('off').map(Number), self_register: 'self_register' in v });
-      state.company = next.company; state.realCheck = next.real_check; app.querySelector('.bar strong').textContent = next.company;
-      form.querySelector('#saved').textContent = 'Settings saved';
-    });
+    const [s, staff] = await Promise.all([api('GET', '/api/settings'), api('GET', '/api/staff')]), hall = (id) => hostels.find((h) => h.id === id)?.name ?? 'All hostels';
+    el.innerHTML = `<div class="head"><h1>Settings</h1></div>
+      <section class="part"><div><h2>Hostels and times</h2><p>Tablets mark attendance only between these times, every day.</p></div><div class="stack">${hostels.map((h) => `<form class="hall" data-id="${h.id}"><label>Name<input name="name" value="${esc(h.name)}" required maxlength="60"></label><label>Starts<input type="time" name="opens" value="${h.opens}" required></label><label>Ends<input type="time" name="closes" value="${h.closes}" required></label><button class="btn quiet" type="submit">Save</button><p class="error" role="alert"></p></form>`).join('')}<button class="btn plain" id="hall">Add a hostel</button></div></section>
+      <section class="part"><div><h2>Logins</h2><p>Admins do everything. Management and teachers see all hostels and email parents. A warden does the same for one hostel.</p></div><div class="stack"><ul class="people">${staff.map((p) => `<li><div><strong>${esc(p.name)}</strong><span>${esc(p.email)}</span><span>${p.admin ? 'Admin' : p.hostel_id ? `Warden, ${esc(hall(p.hostel_id))}` : 'Management or teacher, all hostels'}</span></div><button class="btn plain" data-reset="${p.id}">New password</button>${p.id === state.me.id ? '' : `<button class="btn plain danger" data-del="${p.id}">Remove</button>`}</li>`).join('')}</ul><button class="btn quiet" id="login">Add a login</button></div></section>
+      <form class="part" id="mail"><div><h2>Email to parents</h2><p>${s.mail_from ? `Sent from ${esc(s.mail_from)}.` : 'Not connected yet. Add the SMTP details to the server\'s settings, see README.md.'}</p><p>These words are filled in: {name}, {room}, {hostel}, {date}, {company}.</p></div><div class="stack"><label>Subject<input name="mail_subject" value="${esc(s.mail_subject)}" required maxlength="200"></label><label>Text<textarea name="mail_text" rows="11" required maxlength="5000">${esc(s.mail_text)}</textarea></label><p class="error" role="alert"></p><div class="foot"><span role="status"></span>${s.mail_from ? '<button type="button" class="btn plain" id="example">Send me an example</button>' : ''}<button class="btn" type="submit">Save email</button></div></div></form>
+      <form class="part" id="rules"><div><h2>Scanning</h2><p>Change these only if real students are refused, or someone gets mixed up.</p></div><div class="stack"><label>Name on the tablet<input name="company" value="${esc(s.company)}" required maxlength="80"></label>
+        <label>Face matching<select name="matching">${options([{ id: 'strict', name: 'Strict: fewer mix-ups, more retries' }, { id: 'normal', name: 'Normal' }, { id: 'relaxed', name: 'Relaxed: fewer retries, more mix-ups' }], s.matching)}</select></label>
+        <label>Real face check<select name="real_check">${options([{ id: 'normal', name: 'Normal' }, { id: 'strict', name: 'Strict: slower, may refuse real students in poor light' }, { id: 'off', name: 'Off: a photo can mark attendance' }], s.real_check)}</select></label><p class="error" role="alert"></p><div class="foot"><span role="status"></span><button class="btn" type="submit">Save scanning</button></div></div></form>`;
+    const saved = (form) => { form.querySelector('[role=status]').textContent = 'Saved'; };
+    el.querySelectorAll('.hall').forEach((f) => onSubmit(f, async (v) => { await api('PUT', `/api/hostels/${f.dataset.id}`, v); const b = f.querySelector('button'); b.textContent = 'Saved'; setTimeout(() => { b.textContent = 'Save'; }, 2000); }));
+    for (const id of ['#mail', '#rules']) onSubmit(el.querySelector(id), async (v, form) => { await api('PUT', '/api/settings', v); saved(form); });
+    el.querySelector('#hall').onclick = () => openDialog('Add a hostel', '<label>Name<input name="name" required maxlength="60"></label><div class="pair"><label>Starts<input type="time" name="opens" value="20:00" required></label><label>Ends<input type="time" name="closes" value="22:00" required></label></div>', 'Add hostel', (v) => api('POST', '/api/hostels', v));
+    el.querySelector('#login').onclick = () => openDialog('Add a login', `<label>Name<input name="name" required maxlength="80" autocomplete="off"></label><label>Email<input name="email" type="email" required autocomplete="off"></label><label>Role<select name="role">${options([...hostels.map((h) => ({ id: `${h.id}`, name: `Warden of ${h.name}` })), { id: 'all', name: 'Management or teacher: all hostels' }, { id: 'admin', name: 'Admin: everything, also students and settings' }])}</select></label>${state.google ? newPassword.replace('Password (at least 10 characters)', 'Password<small>Leave it empty if they sign in with Google.</small>').replace(' required', '') : `${newPassword}<p class="sub">Tell them the password in person. They can change it by clicking their name.</p>`}`, 'Add login', ({ role, ...v }) => api('POST', '/api/staff', { ...v, admin: role === 'admin', hostel_id: Number(role) || null }));
+    el.querySelectorAll('[data-reset]').forEach((b) => (b.onclick = () => { const p = staff.find((x) => x.id === Number(b.dataset.reset)); openDialog(`New password for ${esc(p.name)}`, `<p>They are signed out everywhere.</p>${newPassword}`, 'Save password', (v) => api('PUT', `/api/staff/${p.id}/password`, v)); }));
+    el.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => { const p = staff.find((x) => x.id === Number(b.dataset.del)); openDialog(`Remove ${esc(p.name)}?`, '<p>They are signed out and can no longer sign in.</p>', 'Remove login', () => api('DELETE', `/api/staff/${p.id}`)); }));
+    const ex = el.querySelector('#example'); if (ex) ex.onclick = async () => { const f = el.querySelector('#mail'), says = f.querySelector('[role=status]'), err = f.querySelector('.error'); err.textContent = ''; says.textContent = 'Sending'; ex.disabled = true; try { says.textContent = `Sent to ${(await api('POST', '/api/mail/test')).to}`; } catch (e) { says.textContent = ''; err.textContent = e.message; } finally { ex.disabled = false; } };
   },
 };
 
-// Emails to parents, below the other settings.
-function mailForm(el, m, said = '') {
-  const day = (d) => longDate(d), names = (list) => esc(list.length > 8 ? `${list.slice(0, 7).join(', ')} and ${list.length - 7} more` : new Intl.ListFormat('en').format(list));
-  const last = m.last && `${day(m.last.date)}: ${m.last.sent ? `${plural(m.last.sent, 'email')} sent` : 'no email sent'}${m.last.none ? `, ${m.last.none} without a parent's email` : ''}${m.last.refused ? `, ${plural(m.last.refused, 'address', 'addresses')} refused, see Daily` : ''}.`;
-  el.innerHTML = `${m.waiting.map((w) => `<div class="hint ask"><p>${esc(w.text)} ${plural(w.students, 'student has', 'students have')} no attendance for that day.</p><div class="tools"><button class="btn" data-yes="${w.date}">Email their parents</button><button class="btn plain" data-no="${w.date}">Do not send</button></div></div>`).join('')}
-    <form class="sheet stack"><div><h2>Emails to parents</h2><p class="sub">Just after midnight, the parents of every student without attendance for that day get an email. This computer has to be on and online then. If it is not, the emails go out as soon as it is.</p></div>
-      <label class="check"><input type="checkbox" name="on" ${m.on ? 'checked' : ''}><span>Email parents when a student has no attendance</span></label>
-      <div class="stack" id="account" ${m.on ? '' : 'hidden'}>
-        <label>Send from<input name="from" type="email" value="${esc(m.from)}" maxlength="200" autocomplete="off" placeholder="reception@gmail.com"></label>
-        <label>App password<small>For Gmail, turn on 2-Step Verification, then create an app password at <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener">myaccount.google.com/apppasswords</a>. It is saved on this computer.</small><input name="password" type="password" autocomplete="new-password" maxlength="200" placeholder="${m.saved ? 'Saved. Type a new one to change it.' : ''}"></label>
-        <details><summary>Mail server</summary><p class="sub">Found by itself for Gmail, Yahoo, iCloud and Zoho. For a company address at Google, enter smtp.gmail.com and 465.</p><div class="pair"><label>Server<input name="host" value="${esc(m.host)}" maxlength="200" autocomplete="off" autocapitalize="none" spellcheck="false"></label><label>Port<input name="port" type="number" min="1" max="65535" value="${m.host ? Number(m.port) : ''}"></label></div></details>
-      </div>
-      ${m.problem ? `<p class="error">${esc(m.problem)}</p>` : ''}${m.on && last ? `<p>${esc(last)}</p>` : ''}${m.on && m.missing.length ? `<p class="sub">No parent's email yet: ${names(m.missing)}. Add it under Students, Edit.</p>` : ''}
-      <p class="error" role="alert"></p><div class="foot"><span role="status" class="sub" id="said">${esc(said)}</span>${m.on ? '<button type="button" class="btn plain" id="example">Send me an example</button>' : ''}<button class="btn" type="submit">Save</button></div></form>`;
-  const form = el.querySelector('form'), says = el.querySelector('#said'), err = el.querySelector('.error[role]');
-  form.elements.on.onchange = (e) => { el.querySelector('#account').hidden = !e.target.checked; };
-  form.elements.host.oninput = () => { form.elements.port.value ||= 465; };
-  onSubmit(form, async (v) => { says.textContent = 'on' in v ? 'Checking the address' : ''; try { mailForm(el, await api('PUT', '/api/mail', { ...v, on: 'on' in v }), 'on' in v ? 'Saved. The address works.' : 'Saved. No emails are sent.'); } catch (e) { says.textContent = ''; el.querySelector('details').open ||= /server/i.test(e.message); throw e; } });
-  const act = (b, work) => b && (b.onclick = async () => { err.textContent = ''; b.disabled = true; try { await work(); } catch (e) { err.textContent = e.message; } finally { b.disabled = false; } });
-  act(el.querySelector('#example'), async () => { says.textContent = 'Sending'; try { const { to } = await api('POST', '/api/mail/test', {}); says.textContent = `Sent to ${to}`; } catch (e) { says.textContent = ''; throw e; } });
-  for (const [key, yes] of [['yes', true], ['no', false]]) el.querySelectorAll(`[data-${key}]`).forEach((b) => act(b, async () => mailForm(el, await api('POST', '/api/mail/waiting', { date: b.dataset[key], send: yes }), yes ? 'The emails are on their way.' : 'No emails for that day.')));
+// Is attendance running anywhere now, give or take ten minutes?
+function running() {
+  const t = new Date(Date.now() + 5.5 * 3600e3), now = t.getUTCHours() * 60 + t.getUTCMinutes(), min = (x) => Number(x.slice(0, 2)) * 60 + Number(x.slice(3));
+  return hostels.some((h) => now >= min(h.opens) - 10 && now <= min(h.closes) + 10);
 }
 
-function employeeForm(e) {
-  openDialog(`<h2>Edit student</h2><form class="stack">
-    <label>Name<input name="name" value="${esc(e.name)}" required maxlength="80"></label>
-    <div class="pair"><label>Room No<input name="room" value="${esc(e.room)}" required maxlength="20"></label><label>Joined<input type="date" name="joined" value="${esc(e.joined)}" required></label></div>
-    <label>Parent's email<small>Optional. Separate two addresses with a comma.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off" value="${esc(e.parent_email)}"></label>
-    <p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close>Cancel</button><button class="btn" type="submit">Save student</button></div></form>`);
-  onSubmit(dialog.querySelector('form'), async (v) => { await api('PUT', `/api/employees/${e.id}`, v); dialog.close(); await render(); });
+// Adds a student from photos or at the camera. With an existing student in adding, gives them a new face.
+function addView(el) {
+  const who = adding.id ? adding : null, back = () => { adding = null; render(); };
+  el.innerHTML = `<div class="head"><div><h1>${who ? `Face of ${esc(who.name)}` : 'Add a student'}</h1><p>${who ? `${esc(who.hostel)}, room ${esc(who.room)}` : 'The student can scan at their hostel\'s tablet right after.'}</p></div><button class="btn plain" id="back">Back to students</button></div>
+    <form class="add"><div class="stack">
+      ${who ? '' : `<label>Name<input name="name" required maxlength="80" autocomplete="off" autocapitalize="words"></label><div class="pair"><label>Hostel<select name="hostel_id" required>${options(hostels, adding.hostel_id ?? only)}</select></label><label>Room<input name="room" required maxlength="20" autocomplete="off" autocapitalize="characters"></label></div>
+      <label>Parent's email<small>Optional. Separate two addresses with a comma.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off"></label>`}
+      <fieldset class="how"><legend>Face</legend><label><input type="radio" name="how" value="photo" checked><span>Upload photos</span></label><label><input type="radio" name="how" value="live"><span>Use the camera</span></label></fieldset>
+      <div id="byPhoto"><label class="drop"><input type="file" accept="image/*" multiple><strong>Choose photos</strong><small>Clear, from the front, only this student. Two or three make scanning more reliable.</small></label></div>
+      <ul class="shots" id="shots"></ul>
+      <label class="check"><input type="checkbox" name="agree" required><span>The student agreed that their photo and face data are stored for attendance. For anyone under 18, a parent agreed.</span></label>
+      <p class="error" role="alert"></p><button class="btn big" type="submit">${who ? 'Save face' : 'Add student'}</button></div>
+      <section class="view" id="view" aria-label="Camera" hidden><div class="cam" id="cam"><video id="video" muted playsinline></video><div class="frame" id="frame"></div></div><div class="prompt"><p id="prompt" role="status"></p><button class="btn big" type="button" id="snap" disabled>Take photo</button></div></section></form>`;
+  const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop'), snap = el.querySelector('#snap'), prompt = el.querySelector('#prompt');
+  const live = () => form.elements.how.value === 'live', here = () => form.isConnected, off = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
+  let photos = [];
+  Face.load().catch(() => {}); // starts while the form is filled in
+  el.querySelector('#back').onclick = back;
+
+  const showPhotos = () => {
+    el.querySelector('#shots').innerHTML = photos.map((p, i) => `<li><img src="${p.photo}" alt="Photo ${i + 1}"><button type="button" class="btn plain" data-i="${i}">Remove</button></li>`).join('');
+    el.querySelectorAll('#shots [data-i]').forEach((b) => (b.onclick = () => { photos.splice(b.dataset.i, 1); showPhotos(); }));
+  };
+  // Photos from files and from the camera go the same way. say shows how far it is.
+  async function take(list, say) {
+    err.textContent = ''; send.disabled = snap.disabled = true; drop.classList.add('busy');
+    const usual = say.textContent;
+    try {
+      say.textContent = 'Getting the face reader ready';
+      await Face.load((part) => { say.textContent = `Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this computer.`; });
+      say.textContent = 'Reading the photo';
+      for (const file of [...list].slice(0, 3)) {
+        const p = await Face.upload(file);
+        if (photos[0] && Face.distance(photos[0].shots[0], p.shots[0]) > Face.SAME) throw new Error(`Another person is in ${file.name}. Use photos of one student.`);
+        photos = [...photos, p].slice(-3); showPhotos();
+      }
+      return true;
+    } catch (e) { err.textContent = e.message; return false; } finally { say.textContent = usual; send.disabled = false; snap.disabled = !stream; drop.classList.remove('busy'); files.value = ''; }
+  }
+  const label = drop.querySelector('strong');
+  files.onchange = () => take(files.files, label);
+  drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
+  drop.ondragleave = () => drop.classList.remove('over');
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files], label); };
+
+  const say = (text, tone = '') => { prompt.textContent = text; view.dataset.tone = tone; };
+  async function camera() {
+    try {
+      say('Starting the camera');
+      const s = await Face.camera(view.querySelector('video'));
+      if (!here() || !live()) return s.getTracks().forEach((t) => t.stop());
+      stream = s; snap.disabled = false; say('Look straight at the camera, then take the photo');
+    } catch (e) { if (here()) say(e.message, 'bad'); }
+  }
+  snap.onclick = async () => {
+    const file = await Face.snap(view.querySelector('video')), good = await take([file], prompt);
+    if (!here() || !live()) return;
+    if (good) say(photos.length < 3 ? `${plural(photos.length, 'photo')} taken. One or two more make scanning more reliable.` : 'Three photos taken. Save them now.', 'good');
+    else { say(err.textContent, 'bad'); err.textContent = ''; }
+  };
+  form.querySelectorAll('[name=how]').forEach((r) => (r.onchange = () => { err.textContent = ''; view.hidden = !live(); el.querySelector('#byPhoto').hidden = live(); off(); snap.disabled = true; if (live()) camera(); }));
+
+  onSubmit(form, async ({ name, room, hostel_id, parent_email }) => {
+    if (!photos.length) throw new Error(live() ? 'Take a photo first.' : 'Choose at least one photo first.');
+    const shot = { descriptors: photos.flatMap((p) => p.shots), photo: photos[0].photo };
+    const { alike } = await (who ? api('PUT', `/api/students/${who.id}/face`, shot) : api('POST', '/api/students', { name, room, hostel_id, parent_email, agree: true, ...shot }));
+    off(); if (!here()) return;
+    el.innerHTML = `<div class="added" role="status"><img src="${shot.photo}" alt=""><div><h1>${esc(who?.name ?? name)}</h1><p>Room ${esc(who?.room ?? room)}</p><p><strong>${who ? 'Face saved.' : 'Added.'}</strong></p>${alike ? `<p class="bad">Looks a lot like ${esc(alike)}. If they are the same person, remove one of them.</p>` : ''}<div class="tools"><button class="btn" id="more">Add another student</button><button class="btn plain" id="back">Back to students</button></div></div></div>`;
+    el.querySelector('#more').onclick = () => { adding = { hostel_id: Number(who?.hostel_id ?? hostel_id) }; render(); }; el.querySelector('#back').onclick = back;
+  });
 }
 
-function removeForm(e) {
-  openDialog(`<h2>Remove ${esc(e.name)}?</h2><form class="stack"><p>Their photo and face data are erased and they can no longer scan. Past attendance stays in the register.</p>
-    <p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close>Cancel</button><button class="btn" type="submit">Remove student</button></div></form>`);
-  onSubmit(dialog.querySelector('form'), async () => { await api('DELETE', `/api/employees/${e.id}`); dialog.close(); await render(); });
+function studentForm(s) {
+  openDialog('Edit student', `<label>Name<input name="name" value="${esc(s.name)}" required maxlength="80"></label><div class="pair"><label>Hostel<select name="hostel_id">${options(hostels, s.hostel_id)}</select></label><label>Room<input name="room" value="${esc(s.room)}" required maxlength="20"></label></div>
+    <label>Joined<input type="date" name="joined" value="${esc(s.joined)}" required></label><label>Parent's email<small>Optional. Separate two addresses with a comma.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off" value="${esc(s.parent_email)}"></label>`, 'Save student', (v) => api('PUT', `/api/students/${s.id}`, v));
+}
+const removeForm = (s) => openDialog(`Remove ${esc(s.name)}?`, '<p>Their photo, face data and parent\'s email are erased, and they can no longer scan. Past attendance stays in the register.</p>', 'Remove student', () => api('DELETE', `/api/students/${s.id}`));
+const correctForm = (s) => openDialog(`Correct ${esc(s.name)}`, `<p>${longDate(date)}</p><label>Marked at<input type="time" name="at" value="${s.at?.slice(0, 5) ?? ''}"></label><p class="sub">Clear the time to remove this day's attendance.</p>`, 'Save correction', (v) => api('PUT', '/api/attendance', { student_id: s.id, date, at: v.at }));
+
+// Rows copied from Excel come as lines with tabs. Lines with commas work too.
+function pasteForm() {
+  openDialog('Paste a list of students', `<p>Copy the rows in Excel and paste them here, in this order: name, room, hostel, parent's email. The last two may be missing.</p><label>Students<textarea name="text" rows="10" required spellcheck="false"></textarea></label><label>Hostel for rows without one<select name="hostel_id">${options(hostels, only)}</select></label><p class="sub">Faces are added afterwards, one by one. Students who are on the list already are skipped.</p>`, 'Add students', async (v) => {
+    const rows = v.text.split(/\r?\n/).filter((l) => l.trim()).map((l) => l.split(l.includes('\t') ? '\t' : ',').map((c) => c.trim().replace(/^"(.*)"$/, '$1')));
+    if (/^(student )?name$/i.test(rows[0]?.[0] ?? '')) rows.shift(); // the heading
+    await api('POST', '/api/students/import', { rows: rows.map(([name, room, hostel, ...mail]) => ({ name, room, hostel, parent_email: mail.join(', '), hostel_id: v.hostel_id })) });
+  });
 }
 
-function disconnectForm(id, name) {
-  openDialog(`<h2>Disconnect ${esc(name)}?</h2><form class="stack"><p>The tablet forgets the students and stops scanning. The attendance it already sent stays in the register.</p>
-    <p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close>Cancel</button><button class="btn" type="submit">Disconnect</button></div></form>`);
-  onSubmit(dialog.querySelector('form'), async () => { await api('DELETE', `/api/tablets/${id}`); dialog.close(); await render(); });
-}
-
-function correctForm(r) {
-  openDialog(`<h2>Correct ${esc(r.name)}, ${longDate(date)}</h2><form class="stack">
-    <label>Marked at<input type="time" name="marked_at" value="${r.marked_at?.slice(0, 5) ?? ''}"></label>
-    <p class="sub">Clear the time to remove this day's attendance.</p>
-    <p class="error" role="alert"></p><div class="foot"><button type="button" class="btn plain" data-close>Cancel</button><button class="btn" type="submit">Save correction</button></div></form>`);
-  onSubmit(dialog.querySelector('form'), async (v) => { await api('PUT', '/api/attendance', { ...v, employee_id: r.id, date }); dialog.close(); await render(); });
+// Before anything goes out it shows to whom, and what might be wrong with the list.
+async function mailForm(open, absent, silent, came, ready) {
+  const t = await api('GET', '/api/mail'), s = open[0], none = absent.filter((x) => !x.mailable).length, values = { name: s.name, room: s.room, hostel: s.hostel, date: new Date(`${date}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }), company: t.company }, fill = (x) => esc(x.replace(/\{(name|room|hostel|date|company)\}/g, (_, k) => values[k]));
+  const doubt = [...silent.map((x) => `The tablet of ${esc(x.hostel)} has not been in contact since ${moment(x.seen)}. It may still have marks for this day.`), ...(came ? [] : ['Nobody at all was marked. Was it a holiday?'])];
+  openDialog(`Email ${plural(open.length, 'parent')}`, `${ready ? '' : '<p class="hint">Email is not connected yet. An admin has to add the SMTP details to the server\'s settings.</p>'}${doubt.map((d) => `<p class="hint">${d}</p>`).join('')}
+    <details><summary>Choose who gets it</summary><div class="pick">${open.map((x) => `<label class="check"><input type="checkbox" name="id" value="${x.id}" checked><span>${esc(x.name)}, room ${esc(x.room)}</span></label>`).join('')}</div></details>
+    <div class="letter"><strong>${fill(t.mail_subject)}</strong><p>${fill(t.mail_text)}</p></div>${none ? `<p class="sub">${plural(none, 'absent student has', 'absent students have')} no parent email saved.</p>` : ''}<p role="status"></p>`, 'Send emails', async (_, form) => {
+    const ids = new FormData(form).getAll('id').map(Number), says = form.querySelector('[role=status]'); let sent = 0, failed = 0;
+    if (!ids.length) throw new Error('Choose at least one student.');
+    for (let i = 0; i < ids.length; i += 25) {
+      says.textContent = `Sending, ${sent} of ${ids.length}`;
+      const r = await api('POST', '/api/mail', { date, ids: ids.slice(i, i + 25) }); sent += r.sent; failed += r.failed;
+      if (r.problem) { says.textContent = ''; throw new Error(`${r.problem} ${sent} sent.`); }
+    }
+  });
+  if (!ready) dialog.querySelector('[type=submit]').disabled = true;
 }
 
 async function boot() {
+  dialog.close();
   try {
-    state = await api('GET', '/api/state');
-    if (state.admin) await render(); else gate();
-  } catch (e) { app.innerHTML = `<div class="gate"><p class="error" role="alert">${esc(e.message)}</p></div>`; }
+    const trouble = await arrive();
+    state = await api('GET', '/api/state'); date ??= state.today; month ??= state.today.slice(0, 7);
+    if (state.me) await render(); else { gate(); app.querySelector('.error').textContent = trouble; }
+  } catch (e) { app.innerHTML = `<main class="gate"><p class="error" role="alert">${esc(e.message)}</p></main>`; }
 }
-// Keep today's register live while it is on screen.
-setInterval(() => { if (state?.admin && tab === 'day' && date === today() && !dialog.open && !app.querySelector('main :focus') && !document.hidden) render(); }, 15000);
 boot();

@@ -2,8 +2,8 @@ async function api(method, path, body) {
   let res;
   try {
     res = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'GET' ? undefined : JSON.stringify(body ?? {}) });
-  } catch { throw new Error('The attendance server is not running. Start it, then try again.'); }
-  const data = await res.json();
+  } catch { throw new Error('The server cannot be reached. Check the internet connection, then try again.'); }
+  const data = await res.json().catch(() => ({ error: 'The server gave no proper answer. Try again in a moment.' }));
   if (!res.ok) throw Object.assign(new Error(data.error), { status: res.status });
   return data;
 }

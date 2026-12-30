@@ -8,3 +8,7 @@ tablet/build/
 tablet/.gradle/
 tablet/.kotlin/
 tablet/local.properties
+dist/
+.vercel
+.env*
+.DS_Store

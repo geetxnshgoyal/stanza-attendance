@@ -1,154 +1,53 @@
-// Emails to parents. When a day is over, the parents of every student without a mark for it get one email.
+// Emails to parents, sent when a teacher or warden asks for it. The mail account comes from the server's settings (SMTP_…).
 import { createTransport } from 'nodemailer';
-import { UserError, addresses, dateOf, timeOf } from './db.js';
+import { UserError, checkDate, dateOf } from './db.js';
 
-// Who takes the mail of which address. Everyone else types in their server.
-const SERVERS = [
-  [/@(gmail|googlemail)\.com$/i, () => ['smtp.gmail.com', 465]],
-  [/@(yahoo\.[a-z.]+|ymail\.com|rocketmail\.com)$/i, () => ['smtp.mail.yahoo.com', 465]],
-  [/@(icloud|me|mac)\.com$/i, () => ['smtp.mail.me.com', 587]],
-  [/@zoho(?:mail)?\.(com|in|eu)$/i, ([, end]) => [`smtp.zoho.${end}`, 465]],
-];
-const HERE = ['localhost', '127.0.0.1', '::1']; // a mail server on this very computer needs no encryption
-const DAYS = 7; // older days are not reported any more
-const FEW = 5; // with fewer students it is not odd that nobody came
+export const MOST = 25; // per request, so that one never runs into the server's time limit. The page asks again for the rest.
+const longDate = (d) => new Date(`${d}T12:00:00Z`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
+export const fill = (text, values) => text.replace(/\{(name|room|hostel|date|company)\}/g, (_, k) => values[k]);
 
-const longDate = (d) => new Date(`${d}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(/^(\w+) /, '$1, ');
-const shift = (d, by) => { const t = new Date(`${d}T12:00:00`); t.setDate(t.getDate() + by); return dateOf(t); };
-const endOf = (d) => new Date(`${d}T24:00:00`).getTime();
-
-export function openMail(store, tablets, { now = () => new Date(), every = 20_000, more = {} } = {}) {
-  const { db } = store;
-  // Days that wait for the admin. choice is 'send' or 'skip' once there is one. told: the admin has got an email about it.
-  db.exec('CREATE TABLE IF NOT EXISTS absence_days (date TEXT PRIMARY KEY, choice TEXT, told INTEGER NOT NULL DEFAULT 0)');
-  const config = () => ({ on: false, from: '', host: '', port: 465, since: null, ...JSON.parse(store.raw('mail') ?? '{}') });
-  let running = null, problem = null, again = 0;
-
-  function connect({ from, host, port }, password) {
-    const here = HERE.includes(host);
-    // The password never travels unencrypted.
-    return createTransport({ pool: true, maxConnections: 1, maxMessages: Infinity, host, port, secure: port === 465, requireTLS: port !== 465 && !here, ignoreTLS: here,
-      auth: password ? { user: from, pass: password } : undefined, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000, ...more });
-  }
-  const refused = (e) => e.code === 'EAUTH' || [530, 534, 535].includes(e.responseCode);
-  function explain(e, { host, port }) {
-    const says = String(e.response ?? e.message).replace(/\s+/g, ' ').slice(0, 200);
-    if (refused(e)) return `${host} does not accept this address with this password.${/gmail/.test(host) ? ' It has to be an app password. The normal password of the account does not work here.' : ' Many providers want an app password here, not the normal one.'}`;
-    if (!e.responseCode) return `${host} cannot be reached on port ${port}. Check the internet connection of this computer and the mail server. (${says})`;
-    return `${host} answered: ${says}`;
-  }
-
-  const letter = ({ name, room }, date) => {
-    const { company } = store.settings();
-    return {
-      subject: `No attendance for ${name} on ${longDate(date).split(', ')[1]}`,
-      text: `Dear parent,\n\n${name} (Room ${room}) did not mark attendance at ${company} on ${longDate(date)}.\n\nAttendance is marked once a day with a face scan, until midnight. There was no scan of ${name} that day.\n\nThis email was sent automatically. If you have a question, please reply to it.\n\n${company}\n`,
-    };
+export function openMail(store, env, more = {}) {
+  const { sql } = store, { SMTP_HOST: host, SMTP_PORT, SMTP_USER: user, SMTP_PASS: pass } = env, port = Number(SMTP_PORT || 465), from = env.MAIL_FROM || user;
+  const here = ['localhost', '127.0.0.1'].includes(host), ready = Boolean(host && from);
+  // The password never travels unencrypted.
+  const connect = () => {
+    if (!ready) throw new UserError('Email is not connected yet. Add SMTP_HOST, SMTP_USER and SMTP_PASS to the server\'s settings.', 503);
+    return createTransport({ pool: true, maxConnections: 1, host, port, secure: port === 465, requireTLS: port !== 465 && !here, ignoreTLS: here, auth: pass ? { user, pass } : undefined, connectionTimeout: 15_000, greetingTimeout: 15_000, socketTimeout: 30_000, ...more });
   };
-  const send = (post, { from }, to, mail) => post.sendMail({ from: { name: store.settings().company, address: from }, to, headers: { 'Auto-Submitted': 'auto-generated' }, ...mail });
+  const letter = (s, e, date) => { const v = { name: e.name, room: e.room, hostel: e.hostel, date: longDate(date), company: s.company }; return { subject: fill(s.mail_subject, v), text: fill(s.mail_text, v) }; };
+  const post = (line, s, to, mail) => line.sendMail({ from: { name: s.company, address: from }, to, headers: { 'Auto-Submitted': 'auto-generated' }, ...mail });
+  const explain = (e) => ['EAUTH'].includes(e.code) || [530, 534, 535].includes(e.responseCode) ? 'The mail account refused its password.' : e.responseCode ? `The mail server answered: ${String(e.response).replace(/\s+/g, ' ').slice(0, 160)}` : `The mail server cannot be reached (${e.code ?? e.message}).`;
 
-  // The students of a finished day whose parents have not been written to.
-  const open = (date) => store.absent(date).filter((s) => !db.prepare('SELECT 1 FROM absences WHERE employee_id = ? AND date = ?').get(s.id, date));
-  const note = (id, date, sent, trouble = null) => db.prepare('INSERT OR REPLACE INTO absences (employee_id, date, sent_at, problem) VALUES (?, ?, ?, ?)').run(id, date, sent, trouble);
-
-  // A wrong email worries a family for nothing. So a day waits when there may be marks the computer does not know of.
-  function hold(date) {
-    const choice = db.prepare('SELECT choice FROM absence_days WHERE date = ?').get(date)?.choice;
-    if (choice === 'send') return null;
-    const silent = tablets.state().tablets.find((t) => t.seen && !t.removed && (t.seen < endOf(date) || t.more));
-    if (silent) return { why: 'tablet', name: silent.name, seen: silent.seen };
-    const nobody = !db.prepare('SELECT 1 FROM attendance WHERE date = ?').get(date);
-    return nobody && store.employees().filter((e) => e.joined < date).length >= FEW ? { why: 'nobody' } : null;
-  }
-  function days(c, t = now()) {
-    const list = [], today = dateOf(t);
-    for (let d = [c.since ?? today, shift(today, -DAYS)].sort().at(-1); d < today; d = shift(d, 1))
-      if (db.prepare('SELECT choice FROM absence_days WHERE date = ?').get(d)?.choice !== 'skip') list.push(d);
-    return list;
-  }
-
-  async function run() {
-    const c = config();
-    if (!c.on || now().getTime() < again) return;
-    let post = null; const line = () => (post ??= connect(c, store.raw('mail_password')));
+  // Writes to the parents of these students, if they really are absent. Nobody gets the same email twice.
+  async function send({ date, ids }, me, now = new Date()) {
+    if (!Array.isArray(ids) || !ids.length || ids.length > MOST) throw new UserError(`Choose between 1 and ${MOST} students.`);
+    if (checkDate(date) > dateOf(now)) throw new UserError('That date has not happened yet.');
+    const s = await store.settings(), absent = (await store.day(date, me.hostel_id, now)).filter((e) => ids.includes(e.id) && e.status === 'Absent' && e.mailable);
+    const line = connect(), result = { sent: 0, failed: 0, problem: null };
     try {
-      for (const date of days(c)) {
-        const left = open(date), wait = left.some((s) => s.parent_email) && hold(date);
-        if (wait) { await tell(line, c, date, wait, left); continue; }
-        for (const s of left) {
-          if (!s.parent_email) { note(s.id, date, null, 'none'); continue; }
-          if (!open(date).some((x) => x.id === s.id)) continue; // corrected meanwhile
-          try { await send(line(), c, s.parent_email, letter(s, date)); } catch (e) {
-            // Only this address is wrong. Everything else, like a wrong password, would happen to the others too.
-            if (e.code !== 'EENVELOPE' || !(e.responseCode >= 500) || !/^RCPT/.test(e.command)) throw e;
-            note(s.id, date, null, `Address refused: ${String(e.response).replace(/\s+/g, ' ').slice(0, 160)}`); continue;
-          }
-          note(s.id, date, `${dateOf(now())} ${timeOf(now())}`);
+      for (const e of absent) {
+        // Taking the row first keeps two people who press the button together from both writing. After ten minutes a row that never finished may be tried again.
+        const [mine] = await sql`INSERT INTO mails VALUES (${e.id}, ${date}, 'sending', now(), ${me.name}, NULL) ON CONFLICT (date, student_id) DO UPDATE SET state = 'sending', at = now(), sent_by = excluded.sent_by, problem = NULL
+          WHERE mails.state = 'failed' OR (mails.state = 'sending' AND mails.at < now() - interval '10 minutes') RETURNING student_id`;
+        if (!mine) continue;
+        const [{ parent_email: to }] = await sql`SELECT parent_email FROM students WHERE id = ${e.id}`;
+        try {
+          await post(line, s, to, letter(s, e, date));
+          await sql`UPDATE mails SET state = 'sent', at = now() WHERE student_id = ${e.id} AND date = ${date}`; result.sent++;
+        } catch (err) {
+          const only = err.code === 'EENVELOPE' && err.responseCode >= 500, problem = only ? 'The address was refused.' : explain(err);
+          await sql`UPDATE mails SET state = 'failed', problem = ${problem} WHERE student_id = ${e.id} AND date = ${date}`; result.failed++;
+          if (!only) { result.problem = problem; break; } // it would happen to all the others too
         }
       }
-      problem = null; again = 0;
-    } catch (e) {
-      problem = explain(e, c); again = now().getTime() + (refused(e) ? 60 : 10) * 60_000;
-    } finally { post?.close(); }
+    } finally { line.close(); }
+    return result;
   }
-  const check = () => (running ??= run().catch((e) => console.error('Mail:', e)).finally(() => { running = null; }));
-
-  // If a day still waits after ten minutes, the sending address gets an email about it. Otherwise nobody would notice.
-  async function tell(line, c, date, wait, left) {
-    if (now().getTime() < endOf(date) + 600_000 || db.prepare('SELECT told FROM absence_days WHERE date = ?').get(date)?.told) return;
-    await send(line(), c, c.from, {
-      subject: `Emails to parents for ${longDate(date).split(', ')[1]} are waiting for you`,
-      text: `${reason(wait, date)}\n\nThat is why the emails to parents have not been sent. In Admin, open Settings, Emails to parents, and choose there whether they go out. ${left.length === 1 ? '1 student has' : `${left.length} students have`} no attendance for this day.\n`,
-    });
-    db.prepare('INSERT INTO absence_days (date, told) VALUES (?, 1) ON CONFLICT(date) DO UPDATE SET told = 1').run(date);
+  // What parents get, with a made-up student, to the person who asks.
+  async function test(me) {
+    const s = await store.settings(), line = connect(), mail = letter(s, { name: 'Asha Rao', room: '101', hostel: 'Hostel 1' }, dateOf(new Date()));
+    try { await post(line, s, me.email, { ...mail, subject: `Example: ${mail.subject}` }); } catch (e) { throw new UserError(explain(e), 502); } finally { line.close(); }
+    return { to: me.email };
   }
-  const reason = ({ why, name, seen }, date) => why === 'nobody'
-    ? `Nobody at all was marked on ${longDate(date)}. Maybe it was a holiday, or this app was switched off.`
-    : `${name} has been out of contact since ${longDate(dateOf(new Date(seen)))}, ${timeOf(new Date(seen)).slice(0, 5)}, and may still have marks for ${longDate(date)}. If it is not used any more, remove it under Tablet.`;
-
-  function state() {
-    const { since, ...c } = config(), last = db.prepare('SELECT MAX(date) d FROM absences').get().d;
-    return {
-      ...c, saved: Boolean(store.raw('mail_password')), problem: c.on ? problem : null,
-      waiting: c.on ? days({ since }).map((date) => { const left = open(date), wait = left.some((s) => s.parent_email) && hold(date); return wait && { date, text: reason(wait, date), students: left.length }; }).filter(Boolean) : [],
-      last: last && { date: last, ...db.prepare("SELECT COUNT(sent_at) sent, SUM(problem = 'none') none, SUM(problem IS NOT NULL AND problem != 'none') refused FROM absences WHERE date = ?").get(last) },
-      missing: store.employees().filter((e) => !e.parent_email).map((e) => e.name),
-    };
-  }
-
-  async function save(input) {
-    const before = config(), on = Boolean(input.on);
-    if (!on) { store.setRaw('mail', JSON.stringify({ ...before, on })); problem = null; return state(); }
-    const from = addresses(input.from);
-    if (!from || from.includes(',')) throw new UserError('Enter the one address the emails are sent from.');
-    if (/@(outlook|hotmail|live|msn)\./i.test(from)) throw new UserError('Outlook and Hotmail do not let apps send with a password any more. Use a Gmail address, for example.');
-    const known = SERVERS.map(([sign, server]) => { const m = sign.exec(from); return m && server(m); }).find(Boolean), typed = String(input.host ?? '').trim().toLowerCase();
-    const [host, port] = typed && from === before.from || typed && !known ? [typed, Number(input.port) || 465] : known ?? [];
-    if (!host || !/^[a-z0-9.:-]+$/.test(host) || !(port > 0 && port < 65536)) throw new UserError('Enter the mail server of this address under "Mail server". For a company address at Google it is smtp.gmail.com with port 465.');
-    const c = { on, from, host, port, since: before.on ? before.since : dateOf(now()) };
-    const password = String(input.password ?? '').replace(/\s+/g, host === 'smtp.gmail.com' ? '' : ' ').trim() || (from === before.from && host === before.host ? store.raw('mail_password') : null);
-    if (!password && !HERE.includes(host)) throw new UserError('Enter the app password of this address.');
-    const post = connect(c, password);
-    try { await post.verify(); } catch (e) { throw new UserError(explain(e, c)); } finally { post.close(); }
-    store.setRaw('mail', JSON.stringify(c)); if (password) store.setRaw('mail_password', password);
-    problem = null; again = 0;
-    return state();
-  }
-  // What parents get, with a made-up student, to the sending address.
-  async function test() {
-    const c = config();
-    if (!c.from) throw new UserError('Save the address first.');
-    const post = connect(c, store.raw('mail_password')), mail = letter({ name: 'Asha Rao', room: '101' }, shift(dateOf(now()), -1));
-    try { await send(post, c, c.from, { ...mail, subject: `Example: ${mail.subject}` }); } catch (e) { throw new UserError(explain(e, c)); } finally { post.close(); }
-    return { to: c.from };
-  }
-  function decide({ date, send: yes }) {
-    if (!state().waiting.some((w) => w.date === date)) throw new UserError('This day is not waiting any more. Reload the page.', 409);
-    db.prepare('INSERT INTO absence_days (date, choice) VALUES (?, ?) ON CONFLICT(date) DO UPDATE SET choice = excluded.choice').run(date, yes ? 'send' : 'skip');
-    if (yes) check();
-    return state();
-  }
-
-  const clock = every && setInterval(check, every); if (clock) clock.unref();
-  return { state, save, test, decide, check, close: () => clearInterval(clock) };
+  return { ready, from: from ?? null, send, test };
 }

@@ -1,123 +1,67 @@
-// The tablet at the reception. It scans by itself and only tells this computer who was marked. This is its door on the
-// local network, open only while a tablet is connected; everything else stays on this computer.
-// Both ends hold the key from the pairing code and encrypt every message with it. The other end is tablet/…/Link.kt.
-import net from 'node:net';
-import { createCipheriv, createDecipheriv, createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
-import { networkInterfaces } from 'node:os';
-import './public/real.js';
-import { UserError, dateOf } from './db.js';
+// The scanning tablets. Each belongs to one hostel, knows only its students, and only tells who was marked.
+// The other end is tablet/…/Link.kt. HTTPS keeps the talk private; the secret in the code shows that it is our tablet.
+import { createHash, pbkdf2Sync, randomBytes } from 'node:crypto';
+import './real.js';
+import { UserError, ZONE, dateOf } from './db.js';
+import { alike, digest } from './staff.js';
 
-const MOST = 1_000_000, ROUNDS = 200_000;
-export const addresses = () => Object.values(networkInterfaces()).flat().filter((a) => a.family === 'IPv4' && !a.internal && !a.address.startsWith('169.254.')).map((a) => a.address);
+const ROUNDS = 200_000;
+export function openTablets(store) {
+  const { sql, one } = store;
 
-// Both ways: the length, 12 random bytes and the encrypted text. way keeps an answer from being passed off as a question.
-export function seal(key, id, way, body) {
-  const iv = randomBytes(12), c = createCipheriv('aes-256-gcm', key, iv).setAAD(Buffer.concat([id, Buffer.from(way)]));
-  const text = Buffer.concat([iv, c.update(JSON.stringify(body)), c.final(), c.getAuthTag()]), size = Buffer.alloc(4);
-  size.writeUInt32BE(text.length);
-  return Buffer.concat([size, text]);
-}
-export function unseal(key, id, way, text) {
-  const d = createDecipheriv('aes-256-gcm', key, text.subarray(0, 12)).setAAD(Buffer.concat([id, Buffer.from(way)])).setAuthTag(text.subarray(-16));
-  return JSON.parse(Buffer.concat([d.update(text.subarray(12, -16)), d.final()]));
-}
-
-export function openTablets(store, port) {
-  const { db } = store;
-  db.exec(`CREATE TABLE IF NOT EXISTS tablets (
-    id TEXT PRIMARY KEY,
-    key TEXT NOT NULL,
-    made INTEGER NOT NULL,
-    seen INTEGER,           -- the last contact; empty until the pairing code was used
-    about TEXT,             -- what the tablet says about itself, as JSON
-    removed INTEGER NOT NULL DEFAULT 0
-  )`);
-  const all = () => db.prepare('SELECT * FROM tablets').all();
-  let server = null, problem = null;
-
-  // The students a tablet can recognise. A tablet that has this version already does not get them again.
-  function students() {
-    const rows = db.prepare("SELECT e.id, e.name, f.descriptor d FROM faces f JOIN employees e ON e.id = f.employee_id WHERE e.left_on IS NULL AND f.model = 'ir101' GROUP BY e.id HAVING f.id = MAX(f.id) ORDER BY e.id").all()
-      .map(({ id, name, d }) => ({ id, name, face: Buffer.from(new Float32Array(JSON.parse(d)).buffer).toString('base64') }));
+  // shortcut: all faces go in one answer, about 3 KB each. Vercel answers hold 4.5 MB, so split it above 1,400 students per hostel.
+  async function students(hostel) {
+    const rows = (await sql`SELECT id, name, room, face FROM students WHERE left_on IS NULL AND hostel_id = ${hostel} ORDER BY id`).map((s) => ({ ...s, face: s.face ? Buffer.from(s.face).toString('base64') : '' }));
     return { rows, version: createHash('sha256').update(JSON.stringify(rows)).digest('hex').slice(0, 16) };
   }
 
-  function answer(tablet, { ask, told, list: has, about }) {
-    if (tablet.removed) { db.prepare('DELETE FROM tablets WHERE id = ?').run(tablet.id); listen(); return { ask, removed: true }; }
+  async function answer(bearer, { told = [], list: has, about = {} }) {
+    const [id, secret] = String(bearer ?? '').split('.'), t = /^[0-9a-f]{16}$/.test(id) && await one`SELECT * FROM tablets WHERE id = ${id}`;
+    if (!t || !alike(digest(secret ?? ''), t.hash)) throw new UserError('This tablet is not connected.', 401);
+    if (!t.seen && Date.now() - t.made > 15 * 60_000) { await sql`DELETE FROM tablets WHERE id = ${id}`; throw new UserError('This code is too old.', 401); }
+    if (!Array.isArray(told) || told.length > 100 || !about || typeof about !== 'object') throw new UserError('Not understood.');
     for (const m of told) try {
-      const at = new Date(Math.min(Date.now(), m.at)), { score, detail } = Real.decide(m.readings);
-      if (m.refused) store.block(m.student, m.refused, score, JSON.stringify(detail), at); else store.mark(m.student, at, m.distance, score);
-    } catch (e) { console.error('Tablet:', e); } // the tablet would send it again and again, and nothing after it would arrive
-    db.prepare('UPDATE tablets SET seen = ?, about = ? WHERE id = ?').run(Date.now(), JSON.stringify({ ...about, more: told.length >= 100 }), tablet.id); // more: it has not told everything yet
-    if (about.gone && told.length < 100) { db.prepare('DELETE FROM tablets WHERE id = ?').run(tablet.id); listen(); return { ask, removed: true }; } // removed on the tablet itself
-    if (about.ping && about.ping !== tablet.id) db.prepare('DELETE FROM tablets WHERE id = ? AND seen IS NULL').run(about.ping); // it was connected already and did not need the new code
-    const now = new Date(), s = store.settings(), { rows, version } = students();
+      const at = new Date(Math.min(Date.now(), Number(m.at)));
+      if (!(Date.now() - at < 30 * 864e5)) continue; // a broken clock
+      if (m.refused) await store.block(t.hostel_id, m.student, m.refused, Real.decide(m.readings).detail, at); else await store.mark(m.student, at);
+    } catch (e) { console.error('Tablet:', e); if (!(e instanceof UserError) && !/^2[23]/.test(e.code)) throw e; } // the tablet keeps its marks and sends them again, unless this very message can never be saved
+    if (t.removed || (about.gone && told.length < 100)) { await sql`DELETE FROM tablets WHERE id = ${id}`; return { removed: true }; }
+    const short = (v, n) => String(v ?? '').slice(0, n), said = { name: short(about.name, 80), version: short(about.version, 20), locked: about.locked === true, pin: about.pin === true, power: about.power === true, battery: Number(about.battery) || 0, waiting: (Number(about.waiting) || 0) > told.length };
+    await sql`UPDATE tablets SET seen = now(), about = ${JSON.stringify(said)}::jsonb WHERE id = ${id}`;
+    const now = new Date(), s = await store.settings(), h = await store.hostel(t.hostel_id), { rows, version } = await students(h.id);
+    const marked = await sql`SELECT a.student_id id, a.at FROM attendance a JOIN students s ON s.id = a.student_id WHERE a.date = ${dateOf(now)} AND s.hostel_id = ${h.id}`;
     return {
-      ask, now: now.getTime(), day: dateOf(now), zone: Intl.DateTimeFormat().resolvedOptions().timeZone, company: s.company, level: s.real_check, matching: s.matching, password: store.raw('tablet_password') ?? null,
-      list: version, ...(has === version ? {} : { students: rows }), marked: db.prepare('SELECT employee_id id FROM attendance WHERE date = ?').all(dateOf(now)).map((r) => r.id),
+      now: now.getTime(), day: dateOf(now), zone: ZONE, company: s.company, hostel: h.name, opens: h.opens, closes: h.closes, level: s.real_check, matching: s.matching, password: await store.raw('tablet_password') ?? null,
+      list: version, ...(has === version ? {} : { students: rows }), marked: marked.map((r) => r.id), times: marked.map((r) => r.at),
     };
   }
 
-  function serve(socket) {
-    let got = Buffer.alloc(0), size;
-    socket.setTimeout(15_000, () => socket.destroy());
-    socket.on('error', () => {});
-    socket.on('data', (part) => {
-      got = Buffer.concat([got, part]);
-      if (got.length < 12) return;
-      size ??= got.readUInt32BE(8);
-      if (size < 28 || size > MOST) return socket.destroy();
-      if (got.length < 12 + size) return;
-      socket.removeAllListeners('data');
-      const id = got.subarray(0, 8), tablet = db.prepare('SELECT * FROM tablets WHERE id = ?').get(id.toString('hex'));
-      if (!tablet) return socket.destroy();
-      const key = Buffer.from(tablet.key, 'hex');
-      let ask;
-      try { ask = unseal(key, id, 'ask', got.subarray(12, 12 + size)); } catch { return socket.destroy(); } // not from our tablet
-      try { socket.end(seal(key, id, 'answer', answer(tablet, ask))); } catch (e) { console.error('Tablet:', e); socket.destroy(); }
-    });
-  }
-
-  function listen() {
-    const wanted = all().length > 0;
-    if (!wanted) { server?.close(); server = null; }
-    if (!wanted || server) return;
-    problem = null;
-    server = net.createServer(serve).on('error', (e) => { problem = e.code === 'EADDRINUSE' ? `Another program is using port ${port}. Close it, then restart this app.` : e.message; server = null; }).listen(port);
-  }
-  const tidy = () => db.prepare('DELETE FROM tablets WHERE seen IS NULL AND made < ?').run(Date.now() - 15 * 60_000); // codes nobody used
-
-  function savePassword(password) {
-    if (!/^\d{6,12}$/.test(password ?? '')) throw new UserError('Choose a tablet password of 6 to 12 digits.');
+  // The code that lets staff out of the app. The tablet gets only its fingerprint.
+  async function savePassword(password) {
+    if (!/^\d{6,12}$/.test(password ?? '')) throw new UserError('Choose a bypass code of 6 to 12 digits.');
     const salt = randomBytes(16);
-    store.setRaw('tablet_password', `${ROUNDS}:${salt.toString('base64')}:${pbkdf2Sync(password, salt, ROUNDS, 32, 'sha256').toString('base64')}`);
+    await store.setRaw('tablet_password', `${ROUNDS}:${salt.toString('base64')}:${pbkdf2Sync(password, salt, ROUNDS, 32, 'sha256').toString('base64')}`);
   }
   // The code a new tablet reads. Whoever has it can connect, so it works for 15 minutes and for one tablet.
-  function add() {
-    if (!store.raw('tablet_password')) throw new UserError('Choose a tablet password first.');
-    tidy();
-    const id = randomBytes(8), key = randomBytes(32);
-    db.prepare('INSERT INTO tablets (id, key, made) VALUES (?, ?, ?)').run(id.toString('hex'), key.toString('hex'), Date.now());
-    listen();
-    return { id: id.toString('hex'), code: `stanza1 ${addresses().slice(0, 4).join(',') || '127.0.0.1'} ${port} ${id.toString('base64url')} ${key.toString('base64url')}` };
+  async function add(hostelId, origin) {
+    if (!(await store.raw('tablet_password'))) throw new UserError('Choose a bypass code first.');
+    await store.hostel(hostelId);
+    await sql`DELETE FROM tablets WHERE seen IS NULL AND made < now() - interval '15 minutes'`;
+    const id = randomBytes(8).toString('hex'), secret = randomBytes(24).toString('base64url');
+    await sql`INSERT INTO tablets (id, hash, hostel_id, made) VALUES (${id}, ${digest(secret)}, ${hostelId}, now())`;
+    return { id, code: `stanza2 ${origin} ${id}.${secret}` };
   }
   // The tablet forgets the students at its next contact, and only then is it really gone.
-  function remove(id) {
-    const t = all().find((x) => x.id === id);
+  async function remove(id) {
+    const t = await one`UPDATE tablets SET removed = true WHERE id = ${id} RETURNING seen`;
     if (!t) throw new UserError('Tablet not found.', 404);
-    db.prepare(t.seen && !t.removed ? 'UPDATE tablets SET removed = 1 WHERE id = ?' : 'DELETE FROM tablets WHERE id = ?').run(id);
-    listen();
+    if (!t.seen) await sql`DELETE FROM tablets WHERE id = ${id}`;
   }
-  const state = () => ({
-    password: Boolean(store.raw('tablet_password')), problem,
-    tablets: all().map(({ id, seen, about, removed }) => ({ id, seen, removed: Boolean(removed), ...JSON.parse(about ?? '{}') })),
-    // Their face was saved by the recogniser used before, which the tablet does not have.
-    unknown: db.prepare("SELECT name FROM employees e WHERE left_on IS NULL AND NOT EXISTS (SELECT 1 FROM faces WHERE employee_id = e.id AND model = 'ir101') ORDER BY name COLLATE NOCASE").all().map((e) => e.name),
-  });
+  const list = () => sql`SELECT t.id, t.seen, t.removed, t.about, t.hostel_id, h.name hostel FROM tablets t JOIN hostels h ON h.id = t.hostel_id WHERE t.seen IS NOT NULL ORDER BY t.hostel_id, t.made`;
+  const state = async () => ({ password: Boolean(await store.raw('tablet_password')), tablets: await list() });
 
-  // Has the tablet that was given this code been in contact, and was it locked? One that was connected already says so with ping.
-  const met = (id, locked = false) => all().some((t) => { const about = JSON.parse(t.about ?? '{}'); return t.seen && (t.id === id || about.ping === id) && (!locked || about.locked); });
-
-  tidy(); listen();
-  return { add, remove, savePassword, state, met, close: () => server?.close() };
+  // Tablets that may still hold marks of this day, because they have not been in contact since it closed. A wrong email worries a family for nothing.
+  const silent = (date, only) => sql`SELECT h.name hostel, t.seen FROM tablets t JOIN hostels h ON h.id = t.hostel_id WHERE t.seen IS NOT NULL AND NOT t.removed AND (${only}::int IS NULL OR h.id = ${only})
+    AND now() > (${date}::date + h.closes) AT TIME ZONE ${ZONE} AND (t.seen < (${date}::date + h.closes) AT TIME ZONE ${ZONE} OR (t.about->>'waiting')::boolean)`;
+  return { answer, savePassword, add, remove, state, silent };
 }

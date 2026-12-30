@@ -120,7 +120,7 @@ class Lock(private val context: Context) {
     }
 }
 
-/** The tablet password. It is set in Admin on the computer; here is only its fingerprint. Wrong tries make the next one wait. */
+/** The tablet password. It is set on the website; here is only its fingerprint. Wrong tries make the next one wait. */
 class Password(private val store: Store) {
     val exists get() = store["password"] != null
     /** Seconds until the next try, 0 when it may be now. */

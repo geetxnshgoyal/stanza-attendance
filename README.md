@@ -1,113 +1,63 @@
-# Stanza attendance portal
+# Hostel attendance
 
-Start it with `npm start` (or double-click `start.command` on a Mac), then open http://localhost:4600 in Chrome or Safari.
-Needs Node.js 22.13 or newer and a webcam. Run `npm install` once if `node_modules` is missing.
+Newton School of Technology × Stanza Living. Students look at a tablet in their hostel and are marked. Wardens, teachers and management see on a website who is marked and who is not, and email the parents of those who are not.
 
-| Screen | Address | Use |
+| Part | Where | For |
 | --- | --- | --- |
-| Attendance portal | `/` | Marks attendance once a day. Later scans only show the time of the first. |
-| First-time registration | `/register` | Name, Room No and one look at the camera, once per student |
-| Admin | `/admin` | Add students by photo or live scan, registers, Excel download, tablet, security log, emails to parents, settings |
+| Website | https://stanza-attendance-azure.vercel.app | Admins, management, teachers and wardens |
+| Tablet app | `tablet/stanza-tablet.apk`, one tablet per hostel | Scanning, nothing else |
+| Database | Neon Postgres, Singapore | Everything below |
 
-The [tablet at the reception](#reception-tablet) is an app of its own. It is connected under Tablet in the admin.
+## Who may do what
 
-## Real face check
-
-Students only look at the camera. While they do, the page watches three things:
-
-| Reading | How | Refuses |
+| Role | Sees | Does |
 | --- | --- | --- |
-| Skin | Two MiniFASNet models compare the face with paper and screens | Prints, phones, monitors |
-| Device | A detector looks for a phone, tablet, laptop, book or paper around the face | Phones and prints with their edges in view |
-| Movement | A blink, or a head that turns in 3D. A photo moves as one flat sheet | Photos that look like skin |
+| Admin | All hostels | Everything: students, faces, corrections, times, tablets, logins, the email text |
+| Management, teacher | All hostels | Emails parents, downloads the month for Excel |
+| Warden | One hostel | The same, for that hostel |
 
-Most people move enough within one or two seconds. From somebody who sits quite still, a slow or half blink is enough, and the portal waits up to 25 seconds for it.
+Add logins under Settings. People sign in with Google, using the address that was added, or with a password. An address that was not added cannot get in. Students cannot register themselves.
 
-All three have to agree before a scan counts, and the server applies the same rules again. If the face changes during a scan, the check starts again, so a real face cannot open the way for a photo. After two refusals the check becomes strict, after four the portal pauses for 20 seconds. Refused faces are listed under Security in the admin with their readings, never with a picture. **Test the check** there shows the readings live without marking anything.
+## Every day
 
-### Tested on recordings
+1. Tablets open and close by themselves at the times under Settings. A window has to start and end on the same day.
+2. The first scan of the day counts. The tablet always shows its camera, and after a scan the student's face, name, room, date and time. Who is marked and who is not is only on the website.
+3. After closing time everyone without a mark is absent. **Email parents** on the Attendance page shows the text and the list first, and nobody gets the same email twice. It warns when a tablet has been silent, because it may still hold marks.
 
-Recorded clips and pictures were played to the running portal as if they came from the camera:
+Without internet a tablet goes on and sends its marks later.
 
-| Held up to the camera | Tried | Got through |
-| --- | --- | --- |
-| Video playing on a phone or monitor | 10 | 0 |
-| Photo on paper or on a screen, waved about | 130 | 0 |
-| Cut-out face moved by hand | 14 | 0 |
-| Printed face worn like a mask on a real head | 24 | 15 |
+## Tablets
 
-For the cut-outs and 58 of the waved photos, the present rules were run on readings recorded earlier.
+Android 8 or newer with an ARM processor. Set a bypass code on the website first, then for each tablet:
 
-20 of 23 real people were accepted, most within 4 seconds. Two never moved or blinked in their clip, so the portal could not confirm them. One was refused as a photo.
+1. Reset it, or use a new one. Skip every sign-in and set no screen lock. Join the Wi-Fi.
+2. Under Settings, About tablet, tap Build number seven times, then turn on USB debugging.
+3. Plug it into a computer with this folder, Node.js and Android's `platform-tools`, and run `npm run tablet`. This installs the app and locks the tablet.
+4. On the website open Tablets, Connect a tablet, and hold the code in front of the tablet's camera.
 
-The limits were set on the same recordings, so expect other cameras to do a little worse. Try your own: Admin, Security, **Test the check**. What can still get through:
+Installed by hand instead, the app works too, but people can leave it. To leave a locked tablet, hold a finger on the screen for three seconds and type the bypass code. Holding the power button still restarts a tablet; the app then comes back by itself.
 
-- a printed face worn like a mask, because a real head moves behind it. The strict setting does not stop it either, so keep the camera where staff can see it
-- a good video on a monitor that fills the whole camera view
+## What is stored
 
-## Face recognition
+Name, room, hostel, parent's email, one face photo of about 26 KB, and 512 numbers that describe the face (2 KB). Attendance, refused scans (readings, no pictures) and emails sent. The tablet keeps names, rooms and face numbers of its hostel, no photos. Scans are never stored as pictures. Removing a student erases the photo, the face and the parent's email.
 
-Every face becomes 512 numbers, made in the browser by a ResNet-101 trained on 17 million pictures. The graphics chip needs about 30 ms for that. Browsers that cannot use it need half a second, so the portal gets slower there but works the same.
+Neon's free plan keeps only six hours of history. For real use, move to a paid plan or export regularly.
 
-A student is saved as the average of 5 looks, or of the uploaded photos, and a scan is the average of at least 3 looks.
+## Server settings (Vercel, Environment Variables)
 
-| Tested on | Result |
+| Name | What |
 | --- | --- |
-| 99 Indian actors, 5 pictures saved of each, 4,752 scans made of 3 other pictures | All recognised, nobody taken for someone else |
-| The same scans compared with every other actor, 465,696 pairs | 1 pair close enough to be mixed up |
-| 1,477 pairs of different Indian men and women in their twenties (FairFace photos) | None close |
-| Four people on a webcam, again on another recording | All recognised, except with a surgical mask on |
+| `DATABASE_URL` | Set by the Neon integration |
+| `FIREBASE_PROJECT_ID` | Google sign-in. Not secret |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | The account that emails parents. For Gmail: `smtp.gmail.com`, `465`, the address, an app password |
+| `SETUP_CODE` | Only for making the first admin in an empty database |
 
-Students have to take off a surgical mask. Identical twins were not tested.
+Deploy again after changing one. Google sign-in passes through a page on Firebase Hosting (folder `signin`), because browsers often block sign-in windows. If the website's address changes, change it in `signin/signin.js`, in `MainActivity.kt` and in Firebase under Authentication, Settings, Authorized domains.
 
-A new student whose face looks like a registered one is sent to the admin, who can add them and is told who they resemble.
+## Development
 
-## Reception tablet
+`npm start` runs everything on this computer at http://localhost:4600 with its own database in `data/`, and prints a setup code. `npm test` runs the tests. The app: `cd tablet && gradle assembleRelease` with JDK 17 and Android SDK 36. An update only installs over the old app if it is signed with the same key, so keep a private copy of `tablet/stanza.keystore` and `tablet/signing.properties`.
 
-`tablet/stanza-tablet.apk` is an app for Android 8 or newer. It scans by itself, shows the student's name and says it. There is nothing to tap and nobody can register there. Put it on the tablet in the admin under **Tablet**, which shows every step. There are two ways:
+## How sure is it
 
-| | Set up by cable | Installed by hand |
-| --- | --- | --- |
-| Leave or close the app, open another one | Needs the tablet password | Anyone can, with a little effort |
-| Remove the app, reset the tablet in its settings | Needs the tablet password | Anyone can |
-| After a restart | The app opens by itself | Choose it as the home app when Android asks |
-| Needs | A new or reset tablet without accounts | Nothing |
-
-Staff hold a finger on the tablet's screen for three seconds and type the tablet password. Then they can change the volume or Wi-Fi, connect to another computer, close the app or remove it. After five wrong passwords the next try has to wait, longer each time.
-
-If the app crashes, or something else comes to the front, it is back and locked within seconds. The Wi-Fi settings close by themselves after three minutes. A closed app stays closed until somebody opens it or restarts the tablet, and Admin shows the tablet as not locked. When the app is removed with the password, the tablet disappears from Admin.
-
-- The tablet checks and recognises faces itself, with the same models and rules as the portal. For that it keeps the names and face numbers of the students, but no photos.
-- Attendance is marked once a day per student, whether at the tablet or at the portal. The day and time are those of this computer.
-- While this computer is off or out of reach, the tablet goes on by itself and sends its marks later. New students and changes reach it within 15 seconds, when both are on the same network.
-- Everything they send each other is encrypted with a key from the pairing code. This computer listens on port 4601 only while a tablet is connected.
-
-What no app can prevent: holding the power button for about ten seconds restarts a tablet (the app comes back by itself), an empty battery switches it off, and most tablets can be reset with their buttons while they start. Keep it plugged in and in sight.
-
-The folder `tablet` also has the source of the app. `gradle assembleRelease` builds it with JDK 21 and the Android SDK 36. An update only installs over the old app if it is signed with the same key, so keep a private copy of `tablet/stanza.keystore` and `tablet/signing.properties`.
-
-## Emails to parents
-
-Add a parent's email to each student (Students, Edit), then switch the emails on in the admin under **Settings, Emails to parents**. Just after midnight the parents of every student without attendance for that day get an email with the student's name, room and the date.
-
-- It needs an email account to send from. Gmail wants an app password for this, which exists only with 2-Step Verification: myaccount.google.com/apppasswords. A personal Gmail account may send about 500 emails a day.
-- This computer has to be on, awake and online after midnight. If it is not, the emails go out as soon as it is, for up to seven days back.
-- Nobody gets an email for a weekly day off, for the day a student was added, or for days before the emails were switched on. Each student and day brings one email at most.
-- The emails wait, and the sending address is told so, while a tablet that is out of contact may still have marks for that day, or when nobody out of five or more students was marked, as on a holiday. Settings then asks whether to send them.
-- The app password is saved in `data/attendance.db` as plain text, so that the app can use it. It can be revoked in the Google account at any time.
-
-Daily shows for each absent student whether the email was sent. A correction made there later does not take an email back.
-
-## Database
-
-Everything is in `data/attendance.db` (SQLite): `employees` (students: name, room, parent's email), `photos`, `faces`, `attendance`, `absences` (emails sent), `scans`, `blocked`, `tablets`, `settings`.
-To back up, stop the app and copy the `data` folder. It holds photos and biometric data, so keep copies private.
-Databases from earlier versions are upgraded on start: the USN becomes the room number. Students, faces and attendance stay as they are.
-Faces saved before 30 December 2026 come from an older recogniser. Those students scan as usual, and their first clear scan also saves the new numbers. Nobody has to register again.
-
-## Limits
-
-- The portal and the admin run on one computer and answer only on `localhost`. The screens fit phones, but phone browsers allow the camera only on `localhost` or over HTTPS.
-- A new day starts at midnight on this computer's clock.
-
-Models and their licences: `models/README.txt` and `tablet/models/README.txt`. Tests: `npm test`
+The check for photos and phones, and the face recognition, were measured by the first author on recordings: of 178 photos, screens and cut-outs held up, 15 got through, all of them printed faces worn like a mask. 4,752 scans of 99 people were all recognised. It has not been measured yet on the hostels' own tablets and students. Models and licences: `models/README.txt`, `tablet/models/README.txt`.

@@ -159,7 +159,8 @@ export async function openStore(url, folder) {
   }
 
   // Everything about students takes the hostel the person may see, or null for all.
-  const students = (only = null) => sql`SELECT s.id, s.name, s.room, s.hostel_id, h.name hostel, s.joined, s.parent_email, s.face IS NOT NULL face FROM students s JOIN hostels h ON h.id = s.hostel_id
+  // face changes with every new photo, so that the pages do not show the one a browser has kept. Empty without a face.
+  const students = (only = null) => sql`SELECT s.id, s.name, s.room, s.hostel_id, h.name hostel, s.joined, s.parent_email, left(md5(s.face), 8) face FROM students s JOIN hostels h ON h.id = s.hostel_id
     WHERE s.left_on IS NULL AND (${only}::int IS NULL OR s.hostel_id = ${only}) ORDER BY lower(s.name), s.id`;
   async function active(id) {
     const e = await one`SELECT id, name, room, hostel_id, joined, parent_email FROM students WHERE id = ${checkId(id)} AND left_on IS NULL`;
@@ -271,7 +272,7 @@ export async function openStore(url, folder) {
   async function sheet(dates, only, now) {
     const from = dates[0], to = dates.at(-1);
     const marks = new Map((await sql`SELECT student_id, date, at, corrected FROM attendance WHERE date BETWEEN ${from} AND ${to}`).map((r) => [`${r.student_id}|${r.date}`, r]));
-    return (await sql`SELECT s.id, s.name, s.room, s.hostel_id, s.joined, s.left_on, s.photo IS NOT NULL photo, s.parent_email IS NOT NULL mailable, h.name hostel, h.opens::text opens, h.closes::text closes FROM students s JOIN hostels h ON h.id = s.hostel_id
+    return (await sql`SELECT s.id, s.name, s.room, s.hostel_id, s.joined, s.left_on, left(md5(s.face), 8) face, s.parent_email IS NOT NULL mailable, h.name hostel, h.opens::text opens, h.closes::text closes FROM students s JOIN hostels h ON h.id = s.hostel_id
       WHERE (${only}::int IS NULL OR s.hostel_id = ${only}) ORDER BY lower(s.name), s.id`)
       .map((s) => ({ ...s, days: dates.map((date) => { const r = marks.get(`${s.id}|${date}`); return { date, at: r?.at ?? null, corrected: r?.corrected ?? false, status: r ? 'Marked' : blank(s, date, now) }; }) }))
       .filter((s) => s.days.some((d) => d.status));

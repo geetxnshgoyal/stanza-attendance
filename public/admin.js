@@ -72,7 +72,7 @@ async function render() {
 }
 const picker = () => hostels.length > 1 ? `<select id="only" aria-label="Hostel">${options(hostels, only, 'All hostels')}</select>` : '';
 const wirePicker = (el) => { const s = el.querySelector('#only'); if (s) s.onchange = () => { only = Number(s.value) || null; render(); }; };
-const face = (s) => s.photo ?? s.face ? `<img src="/api/students/${s.id}/photo" alt="" loading="lazy">` : '<i></i>';
+const face = (s) => s.face ? `<img src="/api/students/${s.id}/photo?v=${s.face}" alt="" loading="lazy">` : '<i></i>';
 
 const views = {
   // One day: who is marked and who is not, side by side.

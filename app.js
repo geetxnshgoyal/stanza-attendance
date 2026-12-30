@@ -26,7 +26,7 @@ export async function openApp({ url = null, folder, env = {}, mail: more, ask } 
     'GET /api/month': ({ query, only }) => store.month(query.get('month'), only),
     'GET /api/export.csv': async ({ query, only }) => new Response(await store.csv(query.get('month'), only), { headers: { 'Content-Type': 'text/csv; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Disposition': `attachment; filename="attendance-${query.get('month')}.csv"` } }),
     'GET /api/hostels': async ({ only }) => (await store.hostels()).filter((h) => !only || h.id === only),
-    'GET /api/students/:id/photo': async ({ id, only }) => { const jpeg = await store.photo(Number(id), only); if (!jpeg) throw new UserError('No photo.', 404); return new Response(jpeg, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=300' } }); },
+    'GET /api/students/:id/photo': async ({ id, only }) => { const jpeg = await store.photo(Number(id), only); if (!jpeg) throw new UserError('No photo.', 404); return new Response(jpeg, { headers: { 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=604800' } }); },
     'GET /api/mail': async () => { const { mail_subject, mail_text, company } = await store.settings(); return { ready: mail.ready, mail_subject, mail_text, company }; },
     'POST /api/mail': ({ body, me }) => mail.send(body, me),
     'PUT /api/password': async ({ body, me, safe }) => signIn(await staff.change(me, body), safe),

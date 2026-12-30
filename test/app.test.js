@@ -77,12 +77,20 @@ test('students: the same face or the same name in a room is refused, a removed o
   assert.equal(await add('Asha Rao', '101', h1.id, 1), id); await end(); // added again on the same day
 });
 
+test('a new photo replaces the old one, and the pages learn of it', async () => {
+  const { app, admin, adminSid, add, h1, end } = await begin(), id = await add('Asha', '101', h1.id, 1), of = async () => [(await admin('GET', '/api/students'))[0].face, (await admin('GET', '/api/day')).students[0].face];
+  const before = await of(); assert.match(before[0], /^[0-9a-f]{8}$/); assert.equal(before[0], before[1]);
+  await admin('PUT', `/api/students/${id}/face`, { descriptors: [face(1, 0.3)], photo: 'data:image/jpeg;base64,/9j/4BBR' });
+  const after = await of(); assert.notEqual(after[0], before[0]); assert.equal(after[0], after[1]);
+  const r = await app.fetch(new Request(`${HOST}/api/students/${id}/photo?v=${after[0]}`, { headers: { cookie: `sid=${adminSid}` } })); assert.equal(Buffer.from(await r.arrayBuffer()).toString('base64'), '/9j/4BBR'); await end();
+});
+
 test('a pasted list is saved whole or not at all', async () => {
   const { admin, h1, end } = await begin(), row = { name: 'Asha', room: '101', hostel: 'hostel 2', parent_email: 'a@home.test' };
   await assert.rejects(admin('POST', '/api/students/import', { rows: [row, { ...row, name: 'Bala', hostel: 'Hostel 9' }] }), /Line 2: there is no hostel called "Hostel 9"/);
   assert.equal((await admin('GET', '/api/students')).length, 0);
   assert.deepEqual(await admin('POST', '/api/students/import', { rows: [row, { name: 'Bala', room: '5', hostel_id: h1.id }, row] }), { added: 2, known: 1 });
-  assert.deepEqual((await admin('GET', '/api/students')).map((s) => [s.name, s.hostel, s.face]), [['Asha', 'Hostel 2', false], ['Bala', 'Hostel 1', false]]); await end();
+  assert.deepEqual((await admin('GET', '/api/students')).map((s) => [s.name, s.hostel, s.face]), [['Asha', 'Hostel 2', null], ['Bala', 'Hostel 1', null]]); await end();
 });
 
 test('attendance runs from the start to the end of the hostel\'s time, in India', async () => {

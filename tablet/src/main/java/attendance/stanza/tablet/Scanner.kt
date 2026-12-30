@@ -137,7 +137,7 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
     /** Waits until this person has gone or someone else has stepped in. False if they are still there after most milliseconds. */
     private fun untilGone(numbers: FloatArray?, least: Long, most: Long): Boolean {
         val from = now(); var there = from; val me = Any(); var told = false
-        while (running && !ui.busy) {
+        while (running && !ui.busy && store.open()) {
             val p = eye.next() ?: return true; val l = vision.look(p); val t = now()
             val other = reader.answer()?.takeIf { it.from === me && numbers != null }?.let { it.straight && Vision.distance(it.numbers, numbers!!) > SAME } ?: false
             if (t - from > least && (other || t - there > 1200)) return true

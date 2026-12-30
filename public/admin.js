@@ -185,11 +185,12 @@ function addView(el) {
       ${who ? '' : `<label>Name<input name="name" required maxlength="80" autocomplete="off" autocapitalize="words"></label><div class="pair"><label>Hostel<select name="hostel_id" required>${options(hostels, adding.hostel_id ?? only)}</select></label><label>Room<input name="room" required maxlength="20" autocomplete="off" autocapitalize="characters"></label></div>
       <label>Parent's email<small>Optional. Separate two addresses with a comma.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off"></label>`}
       <fieldset class="how"><legend>Face</legend><label><input type="radio" name="how" value="photo" checked><span>Upload photos</span></label><label><input type="radio" name="how" value="live"><span>Use the camera</span></label></fieldset>
-      <div id="byPhoto"><label class="drop"><input type="file" accept="image/*" multiple><strong>Choose photos</strong><small>Clear, from the front, only this student. Two or three make scanning more reliable.</small></label><ul class="shots" id="shots"></ul></div>
+      <div id="byPhoto"><label class="drop"><input type="file" accept="image/*" multiple><strong>Choose photos</strong><small>Clear, from the front, only this student. Two or three make scanning more reliable.</small></label></div>
+      <ul class="shots" id="shots"></ul>
       <label class="check"><input type="checkbox" name="agree" required><span>The student agreed that their photo and face data are stored for attendance. For anyone under 18, a parent agreed.</span></label>
       <p class="error" role="alert"></p><button class="btn big" type="submit">${who ? 'Save face' : 'Add student'}</button></div>
-      <section class="view" id="view" aria-label="Camera" hidden><div class="cam" id="cam"><video id="video" muted playsinline></video><div class="frame" id="frame"></div></div><div class="prompt" id="prompt" role="status"></div></section></form>`;
-  const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop');
+      <section class="view" id="view" aria-label="Camera" hidden><div class="cam" id="cam"><video id="video" muted playsinline></video><div class="frame" id="frame"></div></div><div class="prompt"><p id="prompt" role="status"></p><button class="btn big" type="button" id="snap" disabled>Take photo</button></div></section></form>`;
+  const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop'), snap = el.querySelector('#snap'), prompt = el.querySelector('#prompt');
   const live = () => form.elements.how.value === 'live', here = () => form.isConnected, off = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
   let photos = [];
   Face.load().catch(() => {}); // starts while the form is filled in
@@ -199,51 +200,48 @@ function addView(el) {
     el.querySelector('#shots').innerHTML = photos.map((p, i) => `<li><img src="${p.photo}" alt="Photo ${i + 1}"><button type="button" class="btn plain" data-i="${i}">Remove</button></li>`).join('');
     el.querySelectorAll('#shots [data-i]').forEach((b) => (b.onclick = () => { photos.splice(b.dataset.i, 1); showPhotos(); }));
   };
-  async function take(list) {
-    err.textContent = ''; send.disabled = true; drop.classList.add('busy');
-    const say = drop.querySelector('strong'), usual = say.textContent;
+  // Photos from files and from the camera go the same way. say shows how far it is.
+  async function take(list, say) {
+    err.textContent = ''; send.disabled = snap.disabled = true; drop.classList.add('busy');
+    const usual = say.textContent;
     try {
       say.textContent = 'Getting the face reader ready';
       await Face.load((part) => { say.textContent = `Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this computer.`; });
       say.textContent = 'Reading the photo';
       for (const file of [...list].slice(0, 3)) {
         const p = await Face.upload(file);
-        if (photos[0] && Face.distance(photos[0].shots[0], p.shots[0]) > Face.SAME) throw new Error(`${file.name} looks like a different person. Use photos of one student.`);
+        if (photos[0] && Face.distance(photos[0].shots[0], p.shots[0]) > Face.SAME) throw new Error(`Another person is in ${file.name}. Use photos of one student.`);
         photos = [...photos, p].slice(-3); showPhotos();
       }
-    } catch (e) { err.textContent = e.message; } finally { say.textContent = usual; send.disabled = false; drop.classList.remove('busy'); files.value = ''; }
+      return true;
+    } catch (e) { err.textContent = e.message; return false; } finally { say.textContent = usual; send.disabled = false; snap.disabled = !stream; drop.classList.remove('busy'); files.value = ''; }
   }
-  files.onchange = () => take(files.files);
+  const label = drop.querySelector('strong');
+  files.onchange = () => take(files.files, label);
   drop.ondragover = (e) => { e.preventDefault(); drop.classList.add('over'); };
   drop.ondragleave = () => drop.classList.remove('over');
-  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files]); };
+  drop.ondrop = (e) => { e.preventDefault(); drop.classList.remove('over'); take([...e.dataTransfer.files], label); };
 
+  const say = (text, tone = '') => { prompt.textContent = text; view.dataset.tone = tone; };
   async function camera() {
     try {
-      Stage.say('Starting the camera');
+      say('Starting the camera');
       const s = await Face.camera(view.querySelector('video'));
       if (!here() || !live()) return s.getTracks().forEach((t) => t.stop());
-      stream = s; Stage.say('Getting the face reader ready');
-      await Face.load((part) => { if (here()) Stage.say(`Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this computer.`); });
-      if (here()) Stage.say('Ready. Ask the student to look at the camera.');
-    } catch (e) { if (here()) Stage.say(e.message, 'bad'); throw e; }
+      stream = s; snap.disabled = false; say('Look straight at the camera, then take the photo');
+    } catch (e) { if (here()) say(e.message, 'bad'); }
   }
-  form.querySelectorAll('[name=how]').forEach((r) => (r.onchange = async () => {
-    err.textContent = ''; view.hidden = !live(); el.querySelector('#byPhoto').hidden = live(); off();
-    if (live()) { send.disabled = true; await camera().catch(() => {}); send.disabled = false; } // the camera view shows what went wrong
-  }));
+  snap.onclick = async () => {
+    const file = await Face.snap(view.querySelector('video')), good = await take([file], prompt);
+    if (!here() || !live()) return;
+    if (good) say(photos.length < 3 ? `${plural(photos.length, 'photo')} taken. One or two more make scanning more reliable.` : 'Three photos taken. Save them now.', 'good');
+    else { say(err.textContent, 'bad'); err.textContent = ''; }
+  };
+  form.querySelectorAll('[name=how]').forEach((r) => (r.onchange = () => { err.textContent = ''; view.hidden = !live(); el.querySelector('#byPhoto').hidden = live(); off(); snap.disabled = true; if (live()) camera(); }));
 
   onSubmit(form, async ({ name, room, hostel_id, parent_email }) => {
-    let shot;
-    if (live()) {
-      if (stream?.getVideoTracks()[0].readyState !== 'live') await camera();
-      view.scrollIntoView({ block: 'center' });
-      try { shot = await Face.person(view.querySelector('video'), { stop: () => !here() || !live(), say: (t) => Stage.say(t, 'busy'), progress: Stage.progress, onFrame: Stage.follow }); } finally { if (here()) { Stage.follow(null); Stage.progress(0); Stage.say('Ready'); } }
-      if (!shot) return;
-    } else {
-      if (!photos.length) throw new Error('Choose at least one photo first.');
-      shot = { descriptors: photos.flatMap((p) => p.shots), photo: photos[0].photo };
-    }
+    if (!photos.length) throw new Error(live() ? 'Take a photo first.' : 'Choose at least one photo first.');
+    const shot = { descriptors: photos.flatMap((p) => p.shots), photo: photos[0].photo };
     const { alike } = await (who ? api('PUT', `/api/students/${who.id}/face`, shot) : api('POST', '/api/students', { name, room, hostel_id, parent_email, agree: true, ...shot }));
     off(); if (!here()) return;
     el.innerHTML = `<div class="added" role="status"><img src="${shot.photo}" alt=""><div><h1>${esc(who?.name ?? name)}</h1><p>Room ${esc(who?.room ?? room)}</p><p><strong>${who ? 'Face saved.' : 'Added.'}</strong></p>${alike ? `<p class="bad">Looks a lot like ${esc(alike)}. If they are the same person, remove one of them.</p>` : ''}<div class="tools"><button class="btn" id="more">Add another student</button><button class="btn plain" id="back">Back to students</button></div></div></div>`;

@@ -21,7 +21,7 @@ Add logins under Settings. People sign in with Google, using the address that wa
 ## Every day
 
 1. Tablets open and close by themselves at the times under Settings. A window has to start and end on the same day.
-2. The first scan of the day counts. The tablet shows the student's face, name, room and time, and lists who is marked and who is not.
+2. The first scan of the day counts. The tablet always shows its camera, and after a scan the student's face, name, room, date and time. Who is marked and who is not is only on the website.
 3. After closing time everyone without a mark is absent. **Email parents** on the Attendance page shows the text and the list first, and nobody gets the same email twice. It warns when a tablet has been silent, because it may still hold marks.
 
 Without internet a tablet goes on and sends its marks later.

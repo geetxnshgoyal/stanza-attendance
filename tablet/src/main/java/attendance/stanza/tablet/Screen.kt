@@ -17,11 +17,9 @@ import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.os.Build
-import android.os.SystemClock
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
-import android.text.TextUtils
 import android.view.MotionEvent
 import android.view.View
 import android.view.animation.DecelerateInterpolator
@@ -32,32 +30,28 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * All that people see. The two logos on top, the camera under them with a white card on it, and the names of who is
- * marked and who is not. After a scan the card grows and shows the student. Outside of the hours there is only a clock.
+ * All that people see: the camera, day and night, under the two logos and the name of the hostel. After a scan a card
+ * shows the student for a moment. Otherwise there is at most a short line, for example outside of the hours.
  */
 class Screen(context: Context, private val store: Store, private val onHold: () -> Unit) : View(context) {
-    private enum class Kind { CLOCK, CHECK, CARD, SORRY, NOTE, WAIT, CLOSED }
+    private enum class Kind { IDLE, CHECK, CARD, SORRY, NOTE, WAIT }
     private var kind = Kind.WAIT; private var title = ""; private var detail = ""; private var progress = 0f; private var box: RectF? = null
     private var who: Store.Student? = null; private var mark: Store.Mark? = null; private var face: Bitmap? = null
     private var shown = 1f; private var filled = 0f; private var high = 0f; private var before = 0f; private val at = RectF(); private var mover: ValueAnimator? = null
-    private var marked = listOf<Pair<Store.Student, LocalTime>>(); private var missing = listOf<Store.Student>(); private var place = ""
+    private var place = ""
     private val nst = BitmapFactory.decodeResource(resources, R.drawable.nst); private val stanza = BitmapFactory.decodeResource(resources, R.drawable.stanza)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG); private val text = TextPaint(Paint.ANTI_ALIAS_FLAG)
     private fun weight(w: Int) = if (Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, w, false) else Typeface.create(if (w >= 600) "sans-serif-medium" else "sans-serif", if (w >= 700) Typeface.BOLD else Typeface.NORMAL)
     private val strong = weight(700); private val normal = weight(500)
-    private val tick = object : Runnable { var n = 0; override fun run() { if (++n % 20 == 0) refresh() else if (kind != Kind.CHECK) invalidate(); postDelayed(this, 1000) } }
-    override fun onAttachedToWindow() { super.onAttachedToWindow(); refresh(); post(tick) }
-    override fun onDetachedFromWindow() { removeCallbacks(tick); super.onDetachedFromWindow() }
-
-    /** Reads the names again, after a mark or when the website has answered. */
-    fun refresh() { val (yes, no) = store.lists(); marked = yes; missing = no; place = listOfNotNull(store["hostel"], store.closes?.let { "until ${hour(it)}" }).joinToString(", "); invalidate() }
-    fun clock(hint: String) = show(Kind.CLOCK, "", hint)
-    fun closed(hint: String) = show(Kind.CLOSED, "", hint)
+    /** Reads the name of the hostel again. */
+    fun refresh() { place = store["hostel"] ?: ""; invalidate() }
+    /** Only the camera, with a short line if there is something to say. */
+    fun idle(hint: String) = show(Kind.IDLE, hint, "")
     fun wait(title: String, detail: String) = show(Kind.WAIT, title, detail)
     fun note(title: String, detail: String) = show(Kind.NOTE, title, detail)
     fun sorry(title: String, detail: String) = show(Kind.SORRY, title, detail)
-    fun card(student: Store.Student, m: Store.Mark, picture: Bitmap?) { who = student; mark = m; face = picture; refresh(); show(Kind.CARD, student.name, (if (m.first) "Marked at " else "Already marked at ") + hour(m.time)) }
+    fun card(student: Store.Student, m: Store.Mark, picture: Bitmap?) { who = student; mark = m; face = picture; show(Kind.CARD, student.name, (if (m.first) "Marked at " else "Already marked at ") + hour(m.time)) }
     /** face is where the face is in a mirrored picture of this size. */
     fun check(text: String, part: Double, face: Box?, width: Int, height: Int) {
         progress = part.toFloat(); val s = stage(this.width, this.height); val k = max(s.width() / width.toFloat(), s.height() / height.toFloat())
@@ -75,50 +69,29 @@ class Screen(context: Context, private val store: Store, private val onHold: () 
 
     override fun onDraw(canvas: Canvas) {
         val w = width.toFloat(); val h = height.toFloat(); val base = min(w, h)
-        if (kind == Kind.CLOSED || kind == Kind.WAIT) { high = 0f; return cover(canvas, w, h, base) }
+        if (kind == Kind.WAIT) { high = 0f; return cover(canvas, w, h, base) }
         val s = stage(width, height)
         if (kind == Kind.CHECK) frame(canvas, s)
-        header(canvas, w, s.top.toFloat()); names(canvas, s, w, h); card(canvas, s, base)
+        header(canvas, w, h, base); if (kind == Kind.IDLE && title.isEmpty()) high = 0f else card(canvas, s, base)
         if (kind == Kind.CHECK) postInvalidateOnAnimation()
     }
 
-    /** Outside of the hours, and while the app starts. Dark, so that it does not light up the corridor all night. */
+    /** While the app starts, or cannot. */
     private fun cover(canvas: Canvas, w: Float, h: Float, base: Float) {
-        canvas.drawColor(if (kind == Kind.CLOSED) NIGHT else INFINITY); val m = base * 0.08f; val wide = w - 2 * m; val hint = fit(detail, normal, base * 0.05f, wide, 3, base * 0.3f)
-        if (kind == Kind.WAIT) { val t = fit(title, strong, base * 0.085f, wide, 2, h * 0.3f); draw(canvas, t, m, h - m - hint.height - t.height - base * 0.02f, Color.WHITE); draw(canvas, hint, m, h - m - hint.height, Color.WHITE); return }
-        val now = store.now().atZone(store.zone()); val drift = (now.minute % 5 - 2) * base * 0.004f // moves a little, so that nothing burns into the screen
-        draw(canvas, fit(now.format(DAY), normal, base * 0.05f, wide, 1, base), m + drift, m + drift, TEAL)
-        val time = fit(hour(now.toLocalTime()), strong, h * 0.4f, wide, 1, h * 0.5f); draw(canvas, time, m + drift, h - m - hint.height - base * 0.05f - time.height + drift, TEAL); draw(canvas, hint, m + drift, h - m - hint.height + drift, TEAL)
+        canvas.drawColor(INFINITY); val m = base * 0.08f; val wide = w - 2 * m; val hint = fit(detail, normal, base * 0.05f, wide, 3, base * 0.3f); val t = fit(title, strong, base * 0.085f, wide, 2, h * 0.3f)
+        draw(canvas, t, m, h - m - hint.height - t.height - base * 0.02f, Color.WHITE); draw(canvas, hint, m, h - m - hint.height, Color.WHITE)
     }
 
-    private fun header(canvas: Canvas, w: Float, high: Float) {
-        paint.style = Paint.Style.FILL; paint.color = Color.WHITE; canvas.drawRect(0f, 0f, w, high, paint)
-        val m = high * 0.35f; val a = high * 0.52f; val b = high * 0.66f; val first = a * nst.width / nst.height; var x = m
-        canvas.drawBitmap(nst, null, RectF(x, (high - a) / 2, x + first, (high + a) / 2), paint); x += first + m * 0.8f
-        paint.color = LINE; canvas.drawRect(x, high * 0.25f, x + max(2f, high * 0.02f), high * 0.75f, paint); x += m * 0.8f
-        val second = b * stanza.width / stanza.height; canvas.drawBitmap(stanza, null, RectF(x, (high - b) / 2, x + second, (high + b) / 2), paint); x += second + m
-        if (w - x - m > high) { val t = fit(place, normal, high * 0.27f, w - x - m, 2, high * 0.8f, Layout.Alignment.ALIGN_OPPOSITE); draw(canvas, t, x, (high - t.height) / 2, INK) }
-        paint.color = INFINITY; canvas.drawRect(0f, high * 0.95f, w, high, paint)
-    }
-
-    /** Both lists. When they do not fit they turn their pages, so that everyone finds their name. */
-    private fun names(canvas: Canvas, s: Rect, w: Float, h: Float) {
-        paint.style = Paint.Style.FILL; paint.color = Color.WHITE; val beside = s.right < width
-        val all = if (beside) RectF(s.right.toFloat(), s.top.toFloat(), w, h) else RectF(0f, s.bottom.toFloat(), w, h); canvas.drawRect(all, paint)
-        val (a, b) = if (beside) RectF(all.left, all.top, w, all.centerY()) to RectF(all.left, all.centerY(), w, h) else RectF(0f, all.top, all.centerX(), h) to RectF(all.centerX(), all.top, w, h)
-        list(canvas, a, "${marked.size} marked", TEAL_MIST, TEAL_INK, marked.map { it.first.name to hour(it.second) }); list(canvas, b, "${missing.size} not marked", FIRE_MIST, FIRE, missing.map { it.name to it.room })
-    }
-    private fun list(canvas: Canvas, r: RectF, head: String, ground: Int, ink: Int, rows: List<Pair<String, String>>) {
-        val line = min(width, height) * 0.05f; val band = line * 1.5f; val pad = line * 0.45f
-        paint.color = ground; canvas.drawRect(r.left, r.top, r.right, r.top + band, paint)
-        text.letterSpacing = 0f; text.typeface = strong; text.textSize = line * 0.72f; text.color = ink; text.alpha = 255; canvas.drawText(head, r.left + pad, r.top + band * 0.66f, text)
-        val fits = max(1, ((r.height() - band - pad) / line).toInt()); val pages = (rows.size + fits - 1) / fits; if (pages == 0) return
-        val page = ((SystemClock.elapsedRealtime() / 5000) % pages).toInt()
-        if (pages > 1) { text.typeface = normal; text.textSize = line * 0.5f; val t = "${page + 1}/$pages"; canvas.drawText(t, r.right - pad - text.measureText(t), r.top + band * 0.64f, text) }
-        for ((i, row) in rows.drop(page * fits).take(fits).withIndex()) {
-            val y = r.top + band + pad * 0.6f + line * (i + 0.72f); text.typeface = normal; text.textSize = line * 0.5f; text.color = SOFT; val side = text.measureText(row.second); canvas.drawText(row.second, r.right - pad - side, y, text)
-            text.textSize = line * 0.58f; text.color = INK; canvas.drawText(TextUtils.ellipsize(row.first, text, r.width() - side - pad * 3, TextUtils.TruncateAt.END).toString(), r.left + pad, y, text)
-        }
+    /** The logos, and the name of the hostel in a blue band under them. On a wide screen the band stands beside them. */
+    private fun header(canvas: Canvas, w: Float, h: Float, base: Float) {
+        val row = base * LOGOS; paint.style = Paint.Style.FILL; paint.color = Color.WHITE; canvas.drawRect(0f, 0f, w, row, paint)
+        val a = row * 0.52f; val b = row * 0.68f; val gap = row * 0.3f; val one = a * nst.width / nst.height; val two = b * stanza.width / stanza.height; val all = one + two + gap * 2
+        val beside = w > h; var x = if (beside) gap else (w - all) / 2
+        canvas.drawBitmap(nst, null, RectF(x, (row - a) / 2, x + one, (row + a) / 2), paint); x += one + gap
+        paint.color = LINE; canvas.drawRect(x, row * 0.25f, x + max(2f, row * 0.02f), row * 0.75f, paint); x += gap
+        canvas.drawBitmap(stanza, null, RectF(x, (row - b) / 2, x + two, (row + b) / 2), paint)
+        val r = if (beside) RectF(x + two + gap, 0f, w, row) else RectF(0f, row, w, row + base * BAND); paint.color = INFINITY; canvas.drawRect(r, paint)
+        if (place.isNotEmpty()) { val t = fit(place, strong, base * 0.06f, r.width() - gap * 2, 1, r.height(), Layout.Alignment.ALIGN_CENTER); draw(canvas, t, r.left + gap, r.centerY() - t.height / 2f, Color.WHITE) }
     }
 
     private fun card(canvas: Canvas, s: Rect, short: Float) {
@@ -127,7 +100,7 @@ class Screen(context: Context, private val store: Store, private val onHold: () 
         val student = who.takeIf { kind == Kind.CARD }; val side = base * 0.2f; val gap = base * 0.016f; val now = store.now().atZone(store.zone())
         val parts = when (kind) {
             Kind.CARD -> listOf(fit(title, strong, base * 0.075f, inner, 2, base * 0.2f, mid) to INFINITY, fit("Room ${student?.room}", normal, base * 0.045f, inner, 1, base, mid) to INK, null, fit(now.format(DAY), normal, base * 0.04f, inner, 1, base, mid) to INK, fit(detail, strong, base * 0.052f, inner, 1, base, mid) to (if (mark?.first == true) TEAL_INK else INFINITY))
-            Kind.CLOCK -> listOf(fit(hour(now.toLocalTime()), strong, base * 0.11f, inner, 1, base, mid) to INFINITY, fit(detail, normal, base * 0.042f, inner, 2, base, mid) to INK)
+            Kind.IDLE -> listOf(fit(title, strong, base * 0.045f, inner, 2, base, mid) to INK)
             Kind.CHECK -> listOf(fit(title, strong, base * 0.06f, inner, 2, base, mid) to INK)
             else -> listOfNotNull(fit(title, strong, base * 0.062f, inner, 2, base, mid) to (if (kind == Kind.SORRY) FIRE else INFINITY), if (detail.isEmpty()) null else fit(detail, normal, base * 0.042f, inner, 4, base, mid) to INK)
         }
@@ -187,12 +160,13 @@ class Screen(context: Context, private val store: Store, private val onHold: () 
     }
 
     companion object {
-        /** Where the camera picture goes. The names stand beside it on a wide screen and under it on a high one. */
-        fun stage(w: Int, h: Int): Rect { val top = (min(w, h) * 0.11f).toInt(); return if (w > h) Rect(0, top, (w * 0.66f).toInt(), h) else Rect(0, top, w, (h * 0.7f).toInt()) }
+        private const val LOGOS = 0.11f; private const val BAND = 0.1f
+        /** Where the camera picture goes: everything under the header. */
+        fun stage(w: Int, h: Int) = Rect(0, (min(w, h) * (if (w > h) LOGOS else LOGOS + BAND)).toInt(), w, h)
         private val DAY = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH); private val HOUR = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH)
         fun hour(t: LocalTime): String = t.format(HOUR).lowercase()
-        // The same colours as the website: teal is marked, rust is not.
-        val INFINITY = Color.rgb(0, 69, 153); val TEAL = Color.rgb(96, 195, 173); val FIRE = Color.rgb(125, 58, 2); val INK = Color.rgb(11, 37, 69); val SOFT = Color.rgb(74, 96, 128); val LINE = Color.rgb(213, 224, 238)
-        val MIST = Color.rgb(242, 247, 253); val TEAL_MIST = Color.rgb(230, 245, 241); val TEAL_INK = Color.rgb(15, 98, 80); val FIRE_MIST = Color.rgb(251, 238, 226); val NIGHT = Color.rgb(4, 20, 45)
+        // The same colours as the website.
+        val INFINITY = Color.rgb(0, 69, 153); val TEAL = Color.rgb(96, 195, 173); val FIRE = Color.rgb(125, 58, 2); val INK = Color.rgb(11, 37, 69); val LINE = Color.rgb(213, 224, 238)
+        val MIST = Color.rgb(242, 247, 253); val TEAL_INK = Color.rgb(15, 98, 80); val FIRE_MIST = Color.rgb(251, 238, 226)
     }
 }

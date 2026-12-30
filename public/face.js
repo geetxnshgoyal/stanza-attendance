@@ -74,12 +74,10 @@ const Face = (() => {
     return stream;
   }
 
-  // Freezes the camera so every check sees the same picture.
-  const still = canvas(1, 1), pen = still.getContext('2d', { willReadFrequently: true });
-  function freeze(video) {
-    if (still.width !== video.videoWidth || still.height !== video.videoHeight) Object.assign(still, { width: video.videoWidth, height: video.videoHeight });
-    pen.drawImage(video, 0, 0);
-    return still;
+  /** What the camera shows now, as a photo. */
+  function snap(video) {
+    const c = canvas(video.videoWidth, video.videoHeight); c.getContext('2d').drawImage(video, 0, 0);
+    return new Promise((ok) => c.toBlob((b) => ok(new File([b], 'this photo', { type: 'image/jpeg' })), 'image/jpeg', 0.95));
   }
 
   // 468 points on the face, read from an upright cut-out placed with the coarse 68 point outline.
@@ -128,29 +126,8 @@ const Face = (() => {
     for (let i = 0; i < size; i++) for (let c = 0; c < 3; c++) input[c * size + i] = d[i * 4 + c] / 127.5 - 1;
     return unit(Array.from((await read({ input })).numbers));
   }
-  // Two looks closer than this show the same person. Measured: 9 of 826,275 pairs of different people are closer.
+  // Two photos closer than this show the same person. Measured: 9 of 826,275 pairs of different people are closer.
   const SAME = 1.1;
-  const HINTS = { none: 'Look at the camera', many: 'Only one person, please', far: 'Come a little closer', dark: 'Too dark. Face a light.' };
-  // Five straight looks at one person, and the best picture of them. The admin stands by, so nothing checks for photos here.
-  async function person(video, { want = 5, patience = 30, stop = () => false, say = () => {}, progress = () => {}, onFrame = () => {} }) {
-    const from = performance.now(); let shots = [], best = null;
-    while (performance.now() - from < patience * 1000) {
-      if (stop()) return null;
-      const source = freeze(video), found = await faces(source), f = found[0], box = f?.detection.box;
-      onFrame(box);
-      const state = !f ? 'none' : found[1] && area(found[1]) > area(f) * 0.5 ? 'many' : box.width < source.width * 0.1 || box.width < 80 ? 'far' : brightness(source, box) < 45 ? 'dark' : 'face';
-      if (state !== 'face') { say(HINTS[state]); await wait(80); continue; }
-      const p = await points(source, box, f.landmarks.positions), side = pose(p);
-      if (!straight(side)) { say('Look straight at the camera'); await wait(40); continue; }
-      const d = await describe(source, p), off = Math.abs(side.turn) + Math.abs(side.nod);
-      if (shots.length && distance(shots[0], d) > SAME) { shots = []; best = null; } // someone else stepped in
-      shots.push(d); if (!best || off < best.off) best = { off, photo: photo(source, box) };
-      progress(shots.length / want); say('Hold still');
-      if (shots.length >= want) return { descriptors: shots, photo: best.photo };
-      await wait(180); // looks a moment apart differ more, and their average is steadier
-    }
-    throw new Error('No clear view of the face. Stand in good light, look at the camera and try again.');
-  }
 
   // Reads one uploaded photo: a small picture for the list, and what is needed to recognise the person.
   async function upload(file) {
@@ -160,8 +137,9 @@ const Face = (() => {
     source.getContext('2d', { willReadFrequently: true }).drawImage(image, 0, 0, source.width, source.height);
     const found = await faces(source);
     if (!found.length) throw new Error(`No face found in ${file.name}. Use a clear photo taken from the front.`);
-    if (found[1] && area(found[1]) > area(found[0]) * 0.2) throw new Error(`${file.name} shows more than one face. Use a photo of this student alone.`);
+    if (found[1] && area(found[1]) > area(found[0]) * 0.2) throw new Error(`More than one face in ${file.name}. Use a photo of this student alone.`);
     const f = found[0], box = f.detection.box;
+    if (brightness(source, box) < 38) throw new Error(`It is too dark in ${file.name}. Face a light.`);
     if (box.width < 80) throw new Error(`The face in ${file.name} is too small. Use a closer photo.`);
     const p = await points(source, box, f.landmarks.positions);
     if (!straight(pose(p))) throw new Error(`The face in ${file.name} is turned to the side. Use a photo taken from the front.`);
@@ -186,21 +164,5 @@ const Face = (() => {
 
   const distance = (a, b) => Math.sqrt(a.reduce((t, v, i) => t + (v - b[i]) ** 2, 0));
   const unit = (d) => { const n = Math.hypot(...d); return d.map((v) => Math.round((v / n) * 1e6) / 1e6); };
-  return { SAME, load, camera, person, upload, distance };
-})();
-
-// The camera view: the message, how far it is, and the frame that follows the face.
-const Stage = (() => {
-  const $ = (id) => document.getElementById(id);
-  function say(text, tone = '') { if ($('prompt').textContent !== text) $('prompt').textContent = text; $('view').dataset.tone = tone; }
-  // The picture is mirrored and cropped to fill, so map the face box the same way.
-  function follow(box) {
-    const el = $('frame'), video = $('video'), W = $('cam').clientWidth, H = $('cam').clientHeight, vw = video.videoWidth, vh = video.videoHeight;
-    el.classList.toggle('on', Boolean(box));
-    if (!box) return el.removeAttribute('style');
-    const k = Math.max(W / vw, H / vh);
-    Object.assign(el.style, { width: `${box.width * k * 1.2}px`, height: `${box.height * k * 1.2}px`, left: `${W / 2 - (box.x + box.width / 2 - vw / 2) * k}px`, top: `${H / 2 + (box.y + box.height / 2 - vh / 2) * k}px` });
-  }
-  const progress = (part) => $('view').style.setProperty('--done', part);
-  return { say, follow, progress };
+  return { SAME, load, camera, snap, upload, distance };
 })();

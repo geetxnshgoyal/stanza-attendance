@@ -73,9 +73,6 @@ class Store(context: Context, private val clock: () -> Long = System::currentTim
     }
     private fun clockOf(at: Instant) = DateTimeFormatter.ofPattern("HH:mm:ss").format(at.atZone(zone()))
     private fun times(day: String): Map<Long, String> = readableDatabase.rawQuery("SELECT student, time FROM marked WHERE day = ?", arrayOf(day)).use { c -> buildMap { while (c.moveToNext()) put(c.getLong(0), c.getString(1)) } }
-    /** Who is marked today, the latest first, and who is not. */
-    fun lists(): Pair<List<Pair<Student, LocalTime>>, List<Student>> { val t = times(day()); val (yes, no) = students().partition { it.id in t }; return yes.map { it to LocalTime.parse(t.getValue(it.id)) }.sortedByDescending { it.second } to no }
-
     fun refused(student: Long?, reason: String, readings: Real.Readings) = tell(writableDatabase, JSONObject().put("refused", reason).put("student", student ?: JSONObject.NULL).put("at", now().toEpochMilli()).put("readings", json(readings)))
     private fun tell(db: SQLiteDatabase, body: JSONObject) = db.execSQL("INSERT INTO waiting (body) VALUES (?)", arrayOf(body.toString()))
     private fun json(r: Real.Readings) = JSONObject().put("n", r.n).put("real", r.real).put("paper", r.paper).put("screen", r.screen).put("device", r.device ?: JSONObject.NULL).put("move", r.move).put("seconds", r.seconds).put("lids", r.lids).put("turn", r.turn).put("size", r.size)

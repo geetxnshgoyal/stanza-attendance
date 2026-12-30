@@ -148,18 +148,16 @@ class MainActivity : ComponentActivity(), Ui, Menu.Actions {
 
     // What the scanner wants to show. It calls from its own thread.
     private fun show(work: () -> Unit) = runOnUiThread { if (menu == null) work() }
-    override fun waiting(closer: Boolean) = show { light(true); screen.clock(when { store.students().isEmpty() -> "No students yet. Add them on the website."; closer -> "Come closer"; else -> "Look at the tablet to mark attendance" }) }
+    override fun waiting(closer: Boolean) = show { screen.idle(when { store.students().isEmpty() -> "No students yet. Add them on the website."; closer -> "Come closer"; else -> "" }) }
     override fun closed() = show {
-        val hour = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH); val from = store.opens?.format(hour)?.lowercase(); light(false)
-        screen.closed(if (from == null) "" else if (store.now().atZone(store.zone()).toLocalTime() < store.opens) "Attendance starts at $from" else "Attendance is over for today. It starts again at $from")
+        val hour = DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH); val from = store.opens?.format(hour)?.lowercase()
+        screen.idle(if (from == null) "" else if (store.now().atZone(store.zone()).toLocalTime() < store.opens) "Attendance starts at $from" else "Attendance is over for today. It starts again at $from")
     }
-    override fun checking(text: String, progress: Double, box: Box?, picture: Picture) { val w = picture.width; val h = picture.height; show { awake(); screen.check(text, progress, box, w, h) } }
-    override fun marked(who: Store.Student, mark: Store.Mark, face: Bitmap?) = show { awake(); screen.card(who, mark, face); voice.say(who.name) }
-    override fun sorry(title: String, detail: String, sound: Boolean) = show { awake(); screen.sorry(title, detail); if (sound) voice.no() }
-    override fun connect(title: String, detail: String) = show { awake(); screen.note(title, detail) }
+    override fun checking(text: String, progress: Double, box: Box?, picture: Picture) { val w = picture.width; val h = picture.height; show { screen.check(text, progress, box, w, h) } }
+    override fun marked(who: Store.Student, mark: Store.Mark, face: Bitmap?) = show { screen.card(who, mark, face); voice.say(who.name) }
+    override fun sorry(title: String, detail: String, sound: Boolean) = show { screen.sorry(title, detail); if (sound) voice.no() }
+    override fun connect(title: String, detail: String) = show { screen.note(title, detail) }
     override fun code(text: String) { store["code"] = text; link.ring() }
-    private fun awake() = light(true)
-    private fun light(on: Boolean) { val b = if (on) WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE else 0.06f; if (window.attributes.screenBrightness != b) window.attributes = window.attributes.apply { screenBrightness = b } }
     /** The website has answered. */
     private fun connected() { screen.refresh(); if (store["host"] != null && store["greeted"] == null) { store["greeted"] = "1"; quiet = SystemClock.elapsedRealtime() + 2500; screen.note("Connected", store["hostel"] ?: ""); if (!paused) runCatching { if (getSystemService(ActivityManager::class.java).lockTaskModeState == ActivityManager.LOCK_TASK_MODE_NONE) startLockTask() } } }
 
@@ -169,7 +167,8 @@ class MainActivity : ComponentActivity(), Ui, Menu.Actions {
     override fun scanner() { asked = true; closeMenu() }
     /** In the browser, because Google does not allow signing in inside of apps. */
     override fun website() { runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SITE))) } }
-    private fun openMenu() { if (menu == null) menu = Menu(this, Password(store), voice, ::status, ::closeMenu, this).also { root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }; light(true) }
+    private fun openMenu() { if (menu == null) menu = Menu(this, Password(store), voice, ::status, ::closeMenu, this).also { root.addView(it, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)) }
+    }
     private fun closeMenu() { menu?.let(root::removeView); menu = null }
     private fun status() = listOfNotNull(
         store["host"]?.let { "${store["hostel"].orEmpty()}, last contact ${store["latest"]?.toLongOrNull()?.let { t -> java.time.Instant.ofEpochMilli(t).atZone(store.zone()).format(DateTimeFormatter.ofPattern("d MMM, h:mm a", Locale.ENGLISH)) }}" } ?: "Not connected",

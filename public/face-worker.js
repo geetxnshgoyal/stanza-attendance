@@ -7,8 +7,16 @@ const run = async (session, input) => (await session.run({ input: new ort.Tensor
 // A faulty graphics driver can answer wrongly without any error, so each way is tried on a pattern with a known answer.
 const PATTERN = Float32Array.from({ length: 3 * 112 * 112 }, (_, i) => ((i * 37) % 255) / 127.5 - 1), ANSWER = [0.745, 0.165, 0.063, 0.005];
 
+// 65 MB, which takes a while the first time. The page shows how far it is.
+async function download() {
+  const r = await fetch('/models/ir101.onnx'); if (!r.ok) throw new Error(`The model did not load: ${r.status}`);
+  const file = new Uint8Array(65_596_002); let at = 0;
+  for (const reader = r.body.getReader(); ;) { const { done, value } = await reader.read(); if (done) break; file.set(value, at); at += value.length; postMessage({ part: at / file.length }); }
+  if (at !== file.length) throw new Error('The model did not load completely.');
+  return file;
+}
 async function open() {
-  const file = new Uint8Array(await (await fetch('/models/ir101.onnx')).arrayBuffer());
+  const file = await download();
   let problem;
   for (const way of ['webgpu', 'wasm']) {
     try {

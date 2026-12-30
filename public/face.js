@@ -4,21 +4,23 @@ const Face = (() => {
   let tf;
   const opts = () => new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 });
   const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
-  let loading, mesh;
+  let loading, mesh, tell = () => {}; // tell hears how far the big download is, from 0 to 1
 
   // The heaviest model works in the background, so the camera picture stays smooth.
   function helper(file) {
-    let worker, id = 0;
+    let worker, id = 0, heard = 0;
     const waiting = new Map(); // questions it has not answered yet
     const all = (answer) => { for (const done of [...waiting.values()]) done(answer); };
     function hire() {
       worker = new Worker(file);
-      worker.onmessage = ({ data }) => waiting.get(data.id)?.(data);
+      worker.onmessage = ({ data }) => { if (data.part === undefined) return waiting.get(data.id)?.(data); heard = Date.now(); tell(data.part); };
       worker.onerror = (e) => all({ error: e.message });
     }
     const ask = (question) => new Promise((ok, no) => {
-      const me = ++id, late = setTimeout(() => done({ error: 'No answer' }), 30_000);
-      const done = (r) => { clearTimeout(late); waiting.delete(me); if (r.error) no(new Error(r.error)); else ok(r); };
+      const me = ++id, from = Date.now();
+      // A slow connection may take minutes for the first download, so only silence counts: three minutes without news.
+      const late = setInterval(() => { if (Date.now() - Math.max(from, heard) > 180_000) done({ error: 'No answer' }); }, 1000);
+      const done = (r) => { clearInterval(late); waiting.delete(me); if (r.error) no(new Error(r.error)); else ok(r); };
       waiting.set(me, done); worker.postMessage({ id: me, ...question });
     });
     return async (question) => {
@@ -34,7 +36,8 @@ const Face = (() => {
   const read = helper('/face-worker.js');
 
   const script = (src) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'), { src, onload: ok, onerror: no })));
-  const load = () => (loading ??= (async () => {
+  const load = (say) => { if (say) tell = say; return (loading ??= start()); };
+  const start = () => (async () => {
     if (!globalThis.faceapi) await script('/vendor/face-api.js');
     tf = faceapi.tf;
     // setBackend reports failure by returning false, not by throwing.
@@ -52,7 +55,7 @@ const Face = (() => {
     await faceapi.detectAllFaces(blank, opts());
     await faceapi.nets.faceLandmark68Net.detectLandmarks(blank);
     await points(blank, box, outline);
-  })().catch((e) => { loading = null; console.error(e); throw new Error('Face recognition did not load. Reload this page to try again.'); }));
+  })().catch((e) => { loading = null; console.error(e); throw new Error('The face reader did not load. Check the internet connection, then try again.'); });
 
   async function camera(video) {
     if (!navigator.mediaDevices) throw new Error('This page cannot use the camera. Open it in Chrome or Safari.');

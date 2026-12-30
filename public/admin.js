@@ -192,6 +192,7 @@ function addView(el) {
   const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop');
   const live = () => form.elements.how.value === 'live', here = () => form.isConnected, off = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
   let photos = [];
+  Face.load().catch(() => {}); // starts while the form is filled in
   el.querySelector('#back').onclick = back;
 
   const showPhotos = () => {
@@ -202,8 +203,9 @@ function addView(el) {
     err.textContent = ''; send.disabled = true; drop.classList.add('busy');
     const say = drop.querySelector('strong'), usual = say.textContent;
     try {
-      say.textContent = 'Reading the photo. The first one takes up to a minute.';
-      await Face.load();
+      say.textContent = 'Getting the face reader ready';
+      await Face.load((part) => { say.textContent = `Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this computer.`; });
+      say.textContent = 'Reading the photo';
       for (const file of [...list].slice(0, 3)) {
         const p = await Face.upload(file);
         if (photos[0] && Face.distance(photos[0].shots[0], p.shots[0]) > Face.SAME) throw new Error(`${file.name} looks like a different person. Use photos of one student.`);
@@ -221,8 +223,8 @@ function addView(el) {
       Stage.say('Starting the camera');
       const s = await Face.camera(view.querySelector('video'));
       if (!here() || !live()) return s.getTracks().forEach((t) => t.stop());
-      stream = s; Stage.say('Loading. The first time takes up to a minute.');
-      await Face.load();
+      stream = s; Stage.say('Getting the face reader ready');
+      await Face.load((part) => { if (here()) Stage.say(`Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this computer.`); });
       if (here()) Stage.say('Ready. Ask the student to look at the camera.');
     } catch (e) { if (here()) Stage.say(e.message, 'bad'); throw e; }
   }

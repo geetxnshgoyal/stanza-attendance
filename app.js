@@ -16,7 +16,7 @@ export async function openApp({ url = null, folder, env = {}, mail: more, ask } 
     'GET /api/state': async ({ me }) => ({ company: (await store.settings()).company, needsSetup: !me && await staff.needsSetup(), me, today: dateOf(new Date()), google: google.page }),
     'POST /api/setup': async ({ body, from, safe }) => signIn(await staff.setup(body, env.SETUP_CODE, from), safe),
     'POST /api/login': async ({ body, from, safe }) => signIn(await staff.login(body, from), safe),
-    'POST /api/google': async ({ body, safe }) => signIn(await staff.known(await google.email(body.token)), safe),
+    'POST /api/google': async ({ body, safe }) => signIn(await staff.known(await google.email(body.token), body.stay), safe),
     'POST /api/logout': async ({ token, safe }) => { await staff.end(token); return json({ ok: true }, 200, cookie({ token: '', seconds: 0 }, safe)); },
     'POST /api/tablet': ({ body, req }) => tablets.answer(/^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1], body),
   };

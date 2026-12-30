@@ -18,6 +18,8 @@ Newton School of Technology × Stanza Living. Students look at a tablet in their
 
 Add logins under Settings. People sign in with Google, using the address that was added, or with a password. An address that was not added cannot get in. Students cannot register themselves.
 
+On a phone the website works like an app. iPhone: open it in Safari, tap Share (on newer iPhones in the menu beside the address), View More, Add to Home Screen. Android: tap the round button with your initials, Install as an app. Installed, it stays signed in for 30 days, in a browser for 12 hours.
+
 ## Every day
 
 1. Tablets open and close by themselves at the times under Settings. A window has to start and end on the same day.

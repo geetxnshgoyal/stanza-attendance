@@ -27,6 +27,14 @@ function openDialog(title, html, submit, work) {
 const brand = '<p class="brand"><img src="/nst.svg" alt="Newton School of Technology" width="160" height="40"><img src="/stanza.svg" alt="Stanza Living" width="86" height="52"></p>';
 const newPassword = '<label>Password (at least 10 characters)<input name="password" type="password" required minlength="10" autocomplete="new-password"></label>';
 
+// Installed on the home screen it opens like an app. Android offers a button for it, the iPhone only its own menu.
+let install = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); install = e; });
+const installed = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const installHint = () => installed() ? '' : install ? '<button type="button" class="btn quiet" id="install">Install as an app</button>' : iPhone ? '<p class="tip"><strong>Use it like an app:</strong> in Safari, tap Share, then "Add to Home Screen". On newer iPhones, Share is in the menu beside the address, and "View More" shows the rest.</p>' : '';
+const wireInstall = (el) => { const b = el.querySelector('#install'); if (b) b.onclick = async () => { const ask = install; install = null; b.remove(); await ask.prompt(); }; };
+
 function gate() {
   const setup = state.needsSetup;
   app.innerHTML = `<main class="gate"><form class="stack">${brand}
@@ -36,22 +44,25 @@ function gate() {
     ${setup ? newPassword : '<label>Password<input name="password" type="password" required autocomplete="current-password"></label>'}
     <p class="error" role="alert"></p><button class="btn big" type="submit">${setup ? 'Create login' : 'Sign in'}</button>
     ${!setup && state.google ? '<button class="btn big quiet" type="button" id="google">Sign in with Google</button>' : ''}
-    ${setup ? '' : '<p class="sub">No login yet, or forgot the password? Ask your admin.</p>'}</form></main>`;
-  app.querySelector('input').focus();
-  onSubmit(app.querySelector('form'), async (v) => { await api('POST', setup ? '/api/setup' : '/api/login', v); tab = setup ? 'settings' : 'day'; await boot(); });
+    ${setup ? '' : '<p class="sub">No login yet, or forgot the password? Ask your admin.</p>'}${installHint()}</form></main>`;
+  wireInstall(app);
+  if (!matchMedia('(pointer: coarse)').matches) app.querySelector('input').focus(); // on a phone it would look ready for typing without a keyboard
+  onSubmit(app.querySelector('form'), async (v) => { await api('POST', setup ? '/api/setup' : '/api/login', { ...v, stay: installed() }); tab = setup ? 'settings' : 'day'; document.activeElement?.blur(); await boot(); scrollTo(0, 0); });
   const g = app.querySelector('#google'); if (!g) return;
   // To Google and back in this same window. state shows on the way back that it was this browser that asked.
-  g.onclick = () => { const mine = crypto.randomUUID(); sessionStorage.setItem('google', mine); location.href = `${state.google}/?state=${mine}`; };
+  g.onclick = () => { const mine = crypto.randomUUID(); localStorage.setItem('google', mine); location.href = `${state.google}/?state=${mine}`; };
 }
 /** Coming back from Google, see signin/signin.js. Gives what went wrong, if anything. */
 async function arrive() {
-  const back = new URLSearchParams(location.hash.slice(1)), mine = sessionStorage.getItem('google'); if (!back.has('token')) return '';
-  history.replaceState(null, '', '/'); sessionStorage.removeItem('google');
+  const back = new URLSearchParams(location.hash.slice(1)), mine = localStorage.getItem('google'); if (!back.has('token')) return '';
+  history.replaceState(null, '', '/'); localStorage.removeItem('google');
   if (!mine || back.get('state') !== mine) return 'The Google sign-in was not started here. Try again.';
-  try { await api('POST', '/api/google', { token: back.get('token') }); return ''; } catch (e) { return e.message; }
+  try { await api('POST', '/api/google', { token: back.get('token'), stay: installed() }); return ''; } catch (e) { return e.message; }
 }
 
-const tabs = { day: 'Attendance', month: 'Monthly', people: 'Students', tablet: 'Tablets', blocked: 'Refused scans', settings: 'Settings' }, everyone = ['day', 'month'];
+const tabs = { day: 'Attendance', month: 'Monthly', people: 'Students', tablet: 'Tablets', blocked: 'Refused', settings: 'Settings' }, everyone = ['day', 'month'];
+const icons = { day: 'M4 6l1.5 1.5L8 5M4 12l1.5 1.5L8 11M4 18l1.5 1.5L8 17M12 6h8M12 12h8M12 18h8', month: 'M4 6h16v14H4zM4 10h16M8 3v4M16 3v4M8 14h3M13 14h3', people: 'M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8zM4 20c1-4 4-5.5 8-5.5s7 1.5 8 5.5', tablet: 'M6 3h12v18H6zM11 18h2', blocked: 'M12 3l8 3v6c0 5-3.5 8-8 9-4.500-1-8-4-8-9V6zM9.500 9.500l5 5M14.500 9.500l-5 5', settings: 'M4 7h9M17 7h3M15 5v4M4 17h3M11 17h9M9 15v4' };
+const initials = (name) => name.split(/\s+/).map((w) => [...w][0] ?? '').slice(0, 2).join('').toUpperCase();
 let turn = 0;
 async function render() {
   const mine = ++turn;
@@ -64,11 +75,16 @@ async function render() {
   }
   if (mine !== turn) return; // another page was opened meanwhile
   const from = scrollY;
-  app.innerHTML = `<header class="bar">${brand}<span class="away"><button id="me">${esc(state.me.name)}</button><button id="logout">Sign out</button></span><nav aria-label="Pages">${seen.map(([k, v]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}>${v}</button>`).join('')}</nav></header>`;
+  app.innerHTML = `<header class="bar">${brand}<span class="away"><button id="me" aria-label="Account of ${esc(state.me.name)}"><span class="long">${esc(state.me.name)}</span><span class="short" aria-hidden="true">${esc(initials(state.me.name))}</span></button><button id="logout" class="long">Sign out</button></span><nav aria-label="Pages">${seen.map(([k, v]) => `<button data-tab="${k}" ${k === tab ? 'aria-current="page"' : ''}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[k]}"/></svg><span>${v}</span></button>`).join('')}</nav></header>`;
   app.append(main); scrollTo(0, from);
   app.querySelectorAll('[data-tab]').forEach((b) => (b.onclick = () => { tab = b.dataset.tab; adding = null; render(); scrollTo(0, 0); }));
-  app.querySelector('#logout').onclick = async () => { await api('POST', '/api/logout').catch(() => {}); boot(); };
-  app.querySelector('#me').onclick = () => openDialog('Change your password', `<input type="email" hidden autocomplete="username" value="${esc(state.me.email)}"><label>Current password<input name="old" type="password" required autocomplete="current-password"></label>${newPassword}`, 'Change password', (v) => api('PUT', '/api/password', v));
+  const out = async () => { await api('POST', '/api/logout').catch(() => {}); boot(); };
+  app.querySelector('#logout').onclick = out;
+  app.querySelector('#me').onclick = () => {
+    openDialog(esc(state.me.name), `<p class="sub">${esc(state.me.email)}</p><div class="stack account"><button type="button" class="btn quiet" id="password">Change password</button><button type="button" class="btn quiet" id="out">Sign out</button></div>${installHint()}`);
+    dialog.querySelector('#out').onclick = out; wireInstall(dialog);
+    dialog.querySelector('#password').onclick = () => { dialog.close(); openDialog('Change your password', `<input type="email" hidden autocomplete="username" value="${esc(state.me.email)}"><label>Current password<input name="old" type="password" required autocomplete="current-password"></label>${newPassword}`, 'Change password', (v) => api('PUT', '/api/password', { ...v, stay: installed() })); };
+  };
 }
 const picker = () => hostels.length > 1 ? `<select id="only" aria-label="Hostel">${options(hostels, only, 'All hostels')}</select>` : '';
 const wirePicker = (el) => { const s = el.querySelector('#only'); if (s) s.onchange = () => { only = Number(s.value) || null; render(); }; };
@@ -102,7 +118,7 @@ const views = {
     const { dates, people } = await api('GET', `/api/month?month=${month}`), list = people.filter((s) => !only || s.hostel_id === only), sum = (s, k) => s.days.filter((d) => d.status === k).length;
     const title = new Date(`${month}-15T12:00:00Z`).toLocaleDateString('en-IN', { month: 'long', year: 'numeric', timeZone: 'UTC' }), letter = { Marked: '✓', Absent: 'A' };
     el.innerHTML = `<div class="head"><div><h1>${title}</h1><p>✓ marked, A absent</p></div><div class="tools">${picker()}<input type="month" aria-label="Month" value="${month}" max="${state.today.slice(0, 7)}">${list.length ? `<a class="btn" href="/api/export.csv?month=${month}">Download for Excel</a>` : ''}</div></div>
-      ${list.length ? `<div class="scroll"><table class="grid"><thead><tr><th>Student</th><th>Marked</th><th>Absent</th>${dates.map((d) => `<th>${Number(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${list.map((s) => `<tr><td><strong>${esc(s.name)}</strong> <span class="sub">${esc(s.room)}</span></td><td>${sum(s, 'Marked')}</td><td>${sum(s, 'Absent')}</td>${s.days.map((d) => `<td class="${d.status === 'Marked' ? 'yes' : d.status === 'Absent' ? 'no' : ''}" title="${esc([longDate(d.date), d.status, clock(d.at)].filter(Boolean).join(', '))}">${letter[d.status] ?? ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>No attendance for this month</h2><p>Pick another month.</p></div>'}`;
+      ${list.length ? `<div class="scroll" tabindex="0" role="region" aria-label="Attendance by day"><table class="grid"><thead><tr><th>Student</th><th>Marked</th><th>Absent</th>${dates.map((d) => `<th>${Number(d.slice(8))}</th>`).join('')}</tr></thead><tbody>${list.map((s) => `<tr><td><strong>${esc(s.name)}</strong> <span class="sub">${esc(s.room)}</span></td><td>${sum(s, 'Marked')}</td><td>${sum(s, 'Absent')}</td>${s.days.map((d) => `<td class="${d.status === 'Marked' ? 'yes' : d.status === 'Absent' ? 'no' : ''}" title="${esc([longDate(d.date), d.status, clock(d.at)].filter(Boolean).join(', '))}">${letter[d.status] ?? ''}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>No attendance for this month</h2><p>Pick another month.</p></div>'}`;
     wirePicker(el);
     el.querySelector('[type=month]').onchange = (e) => { if (/^\d{4}-\d\d$/.test(e.target.value)) { month = e.target.value; render(); } };
   },
@@ -111,7 +127,7 @@ const views = {
     if (adding) return addView(el);
     const all = await api('GET', '/api/students'), list = all.filter((s) => !only || s.hostel_id === only), faceless = list.filter((s) => !s.face);
     el.innerHTML = `<div class="head"><div><h1>Students</h1><p>${plural(list.length, 'student')}${faceless.length ? `. ${faceless.length} without a face cannot scan yet` : ''}.</p></div><div class="tools">${picker()}<input type="search" placeholder="Search name or room" aria-label="Search name or room"><button class="btn quiet" id="paste">Paste a list</button><button class="btn" id="add">Add student</button></div></div>
-      ${list.length ? `<div class="scroll"><table class="cards"><thead><tr><th>Student</th><th>Hostel</th><th>Room</th><th>Parent's email</th><th></th></tr></thead><tbody>${[...faceless, ...list.filter((s) => s.face)].map((s) => `<tr data-find="${esc(`${s.name} ${s.room}`.toLowerCase())}"><td class="main who">${face(s)}<strong>${esc(s.name)}</strong></td><td data-k="Hostel">${esc(s.hostel)}</td><td data-k="Room">${esc(s.room)}</td><td data-k="Parent's email" class="mail">${esc(s.parent_email) || '–'}</td>
+      ${list.length ? `<div class="scroll"><table class="cards compact"><thead><tr><th>Student</th><th>Hostel</th><th>Room</th><th>Parent's email</th><th></th></tr></thead><tbody>${[...faceless, ...list.filter((s) => s.face)].map((s) => `<tr data-find="${esc(`${s.name} ${s.room}`.toLowerCase())}"><td class="main who">${face(s)}<strong>${esc(s.name)}</strong></td><td data-k="Hostel">${esc(s.hostel)}</td><td data-k="Room">${esc(s.room)}</td><td data-k="Parent's email" class="mail ${s.parent_email ? '' : 'none'}">${esc(s.parent_email) || '–'}</td>
         <td class="act"><button class="btn ${s.face ? 'plain' : ''}" data-face="${s.id}">${s.face ? 'New photo' : 'Add face'}</button><button class="btn plain" data-edit="${s.id}">Edit</button><button class="btn plain danger" data-del="${s.id}">Remove</button></td></tr>`).join('')}</tbody></table></div>` : '<div class="empty"><h2>No students yet</h2><p>Paste the whole list from Excel first, then add each face. Or add students one by one.</p></div>'}`;
     wirePicker(el);
     const on = (k, fn) => el.querySelectorAll(`[data-${k}]`).forEach((b) => (b.onclick = () => fn(all.find((s) => s.id === Number(b.dataset[k])))));
@@ -186,11 +202,13 @@ function addView(el) {
       <label>Parent's email<small>Optional. Separate two addresses with a comma.</small><input name="parent_email" type="email" multiple maxlength="400" autocomplete="off"></label>`}
       <fieldset class="how"><legend>Face</legend><label><input type="radio" name="how" value="photo" checked><span>Upload photos</span></label><label><input type="radio" name="how" value="live"><span>Use the camera</span></label></fieldset>
       <div id="byPhoto"><label class="drop"><input type="file" accept="image/*" multiple><strong>Choose photos</strong><small>Clear, from the front, only this student. Two or three make scanning more reliable.</small></label></div>
+      <section class="view" id="view" aria-label="Camera" hidden><div class="cam" id="cam"><video id="video" muted playsinline></video><div class="frame" id="frame"></div></div><div class="prompt"><p id="prompt" role="status"></p><div class="tools"><button class="btn big" type="button" id="snap" disabled>Take photo</button><button class="btn plain" type="button" id="flip" hidden>Switch camera</button></div></div></section>
       <ul class="shots" id="shots"></ul>
       <label class="check"><input type="checkbox" name="agree" required><span>The student agreed that their photo and face data are stored for attendance. For anyone under 18, a parent agreed.</span></label>
       <p class="error" role="alert"></p><button class="btn big" type="submit">${who ? 'Save face' : 'Add student'}</button></div>
-      <section class="view" id="view" aria-label="Camera" hidden><div class="cam" id="cam"><video id="video" muted playsinline></video><div class="frame" id="frame"></div></div><div class="prompt"><p id="prompt" role="status"></p><button class="btn big" type="button" id="snap" disabled>Take photo</button></div></section></form>`;
-  const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop'), snap = el.querySelector('#snap'), prompt = el.querySelector('#prompt');
+      </form>`;
+  const form = el.querySelector('form'), view = el.querySelector('#view'), err = el.querySelector('.error'), send = el.querySelector('[type=submit]'), files = el.querySelector('[type=file]'), drop = el.querySelector('.drop'), snap = el.querySelector('#snap'), prompt = el.querySelector('#prompt'), flip = el.querySelector('#flip');
+  let side = matchMedia('(pointer: coarse)').matches ? 'environment' : 'user'; // on a phone the one on the back, to photograph someone else
   const live = () => form.elements.how.value === 'live', here = () => form.isConnected, off = () => { stream?.getTracks().forEach((t) => t.stop()); stream = null; };
   let photos = [];
   Face.load().catch(() => {}); // starts while the form is filled in
@@ -226,11 +244,13 @@ function addView(el) {
   async function camera() {
     try {
       say('Starting the camera');
-      const s = await Face.camera(view.querySelector('video'));
+      view.dataset.side = side;
+      const s = await Face.camera(view.querySelector('video'), side);
       if (!here() || !live()) return s.getTracks().forEach((t) => t.stop());
-      stream = s; snap.disabled = false; say('Look straight at the camera, then take the photo');
+      stream = s; snap.disabled = false; flip.hidden = !matchMedia('(pointer: coarse)').matches; say('Face straight ahead, then take the photo');
     } catch (e) { if (here()) say(e.message, 'bad'); }
   }
+  flip.onclick = () => { side = side === 'user' ? 'environment' : 'user'; off(); snap.disabled = true; camera(); };
   snap.onclick = async () => {
     const file = await Face.snap(view.querySelector('video')), good = await take([file], prompt);
     if (!here() || !live()) return;
@@ -291,4 +311,9 @@ async function boot() {
     if (state.me) await render(); else { gate(); app.querySelector('.error').textContent = trouble; }
   } catch (e) { app.innerHTML = `<main class="gate"><p class="error" role="alert">${esc(e.message)}</p></main>`; }
 }
+// Someone comes back to the app, maybe the next day: show how it is now.
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !state?.me || dialog.open || !everyone.includes(tab) || document.activeElement?.closest('main')) return;
+  try { const was = state.today; state = await api('GET', '/api/state'); if (!state.me) return gate(); if (date === was) date = state.today; if (month === was.slice(0, 7)) month = state.today.slice(0, 7); await render(); } catch { /* offline for a moment, so what is there stays */ }
+});
 boot();

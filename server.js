@@ -10,7 +10,7 @@ import { openApp } from './app.js';
 import { PIECES } from './build.js';
 
 const root = fileURLToPath(new URL('.', import.meta.url)), port = Number(process.env.PORT || 4600), folder = join(root, process.env.DATA || 'data/db');
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.wasm': 'application/wasm' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.webmanifest': 'application/manifest+json', '.wasm': 'application/wasm' };
 const safety = JSON.parse(readFileSync(join(root, 'vercel.json'))).headers[0].headers.filter((h) => h.key !== 'Strict-Transport-Security');
 const url = process.env.DATABASE_URL || null, code = process.env.SETUP_CODE || String(randomInt(1e7, 1e8));
 if (!url) mkdirSync(folder, { recursive: true, mode: 0o700 });

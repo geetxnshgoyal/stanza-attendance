@@ -57,11 +57,11 @@ const Face = (() => {
     await points(blank, box, outline);
   })().catch((e) => { loading = null; console.error(e); throw new Error('The face reader did not load. Check the internet connection, then try again.'); });
 
-  async function camera(video) {
+  async function camera(video, side = 'user') {
     if (!navigator.mediaDevices) throw new Error('This page cannot use the camera. Open it in Chrome or Safari.');
     let stream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: 'user' }, audio: false });
+      stream = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 1280 }, height: { ideal: 720 }, facingMode: side }, audio: false });
     } catch (e) {
       throw new Error({
         NotAllowedError: 'The camera is blocked. Click the camera icon in the address bar, choose Allow, then try again.',

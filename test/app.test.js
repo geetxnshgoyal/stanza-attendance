@@ -65,6 +65,11 @@ test('guessing a password has to wait, and a new password ends the other session
   assert.equal((await login('nobody@nst.test')).status, 401); await end();
 });
 
+test('an installed app stays signed in for a month, a browser for half a day', async () => {
+  const { call, end } = await begin(), age = async (more) => /Max-Age=(\d+)/.exec((await call(null, 'POST', '/api/login', { email: 'admin@nst.test', password: PASS, ...more })).cookie)[1] / 3600;
+  assert.deepEqual([await age({}), await age({ stay: true }), await age({ stay: 'yes' })], [12, 720, 12]); await end();
+});
+
 test('students: the same face or the same name in a room is refused, a removed one leaves no face behind', async () => {
   const { admin, add, h1, h2, store, end } = await begin(), id = await add('Asha Rao', '101', h1.id, 1, 'mother@home.test'), body = { name: 'Bala', room: '101', hostel_id: h1.id, agree: true, descriptors: [face(2)], photo: pic };
   const no = (more, why) => assert.rejects(admin('POST', '/api/students', { ...body, ...more }), why);

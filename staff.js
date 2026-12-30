@@ -3,7 +3,7 @@ import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { promisify } from 'node:util';
 import { UserError, addresses } from './db.js';
 
-const stretch = promisify(scrypt), HOURS = 12;
+const stretch = promisify(scrypt), HOURS = 12, PHONE_HOURS = 30 * 24; // an installed app is on someone's own phone, a browser may be shared
 export const digest = (text) => createHash('sha256').update(text).digest('hex');
 export const alike = (a, b) => timingSafeEqual(Buffer.from(digest(String(a))), Buffer.from(digest(String(b))));
 async function lock(password) {
@@ -34,29 +34,30 @@ export function openStaff(store) {
     return null;
   }
 
-  async function start(id) {
+  async function start(id, stay = false) {
+    const hours = stay === true ? PHONE_HOURS : HOURS;
     const token = randomBytes(32).toString('base64url');
     await sql`DELETE FROM sessions WHERE until < now()`;
-    await sql`INSERT INTO sessions VALUES (${digest(token)}, ${id}, now() + ${HOURS}::int * interval '1 hour')`;
-    return { token, seconds: HOURS * 3600 };
+    await sql`INSERT INTO sessions VALUES (${digest(token)}, ${id}, now() + ${hours}::int * interval '1 hour')`;
+    return { token, seconds: hours * 3600 };
   }
   const who = async (token) => token ? (await one`SELECT s.id, s.name, s.email, s.admin, s.hostel_id FROM sessions x JOIN staff s ON s.id = x.staff_id WHERE x.hash = ${digest(token)} AND x.until > now()`) ?? null : null;
   const end = (token) => sql`DELETE FROM sessions WHERE hash = ${digest(token ?? '')}`;
 
   // Someone whose address Google has confirmed.
-  async function known(email) {
+  async function known(email, stay) {
     const s = await one`SELECT id FROM staff WHERE email = ${email}`;
     if (!s) throw new UserError(`${email} has no login here. Ask your admin to add it.`, 403);
-    return start(s.id);
+    return start(s.id, stay);
   }
-  async function login({ email, password }, from) {
+  async function login({ email, password, stay }, from) {
     const address = String(email ?? '').trim().toLowerCase().slice(0, 200);
     const s = await guarded([[`in:${from}:${address}`, 5], [`in:${address}`, 50]], async () => {
       const s = await one`SELECT id, password FROM staff WHERE email = ${address}`;
       return (await fits(password, s?.password)) ? s : null;
     });
     if (!s) throw new UserError('Wrong email or password.', 401);
-    return start(s.id);
+    return start(s.id, stay);
   }
   // The first admin. On the internet anybody could be first, so it takes the code from the server's settings.
   async function setup(input, code, from) {
@@ -96,11 +97,11 @@ export function openStaff(store) {
     if (!(await one`UPDATE staff SET password = ${await lock(password)} WHERE id = ${id} RETURNING id`)) throw new UserError('Login not found.', 404);
     await sql`DELETE FROM sessions WHERE staff_id = ${id}`;
   }
-  async function change(me, { old, password }) {
+  async function change(me, { old, password, stay }) {
     const ok = await guarded([[`change:${me.id}`, 5]], async () => fits(old, (await one`SELECT password FROM staff WHERE id = ${me.id}`)?.password));
     if (!ok) throw new UserError('The current password is wrong.', 403);
     await reset(me.id, password);
-    return start(me.id);
+    return start(me.id, stay);
   }
   return { needsSetup, who, known, login, setup, end, list, add, remove, reset, change };
 }

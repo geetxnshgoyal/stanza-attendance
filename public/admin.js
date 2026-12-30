@@ -218,13 +218,14 @@ function addView(el) {
     el.querySelector('#shots').innerHTML = photos.map((p, i) => `<li><img src="${p.photo}" alt="Photo ${i + 1}"><button type="button" class="btn plain" data-i="${i}">Remove</button></li>`).join('');
     el.querySelectorAll('#shots [data-i]').forEach((b) => (b.onclick = () => { photos.splice(b.dataset.i, 1); showPhotos(); }));
   };
+  const loading = (part) => (part < 1 ? `Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this device.` : 'Starting the face reader, this can take a moment');
   // Photos from files and from the camera go the same way. say shows how far it is.
   async function take(list, say) {
     err.textContent = ''; send.disabled = snap.disabled = true; drop.classList.add('busy');
     const usual = say.textContent;
     try {
       say.textContent = 'Getting the face reader ready';
-      await Face.load((part) => { say.textContent = `Getting the face reader ready, ${Math.round(part * 100)}%. Only the first time on this computer.`; });
+      await Face.load((part) => { say.textContent = loading(part); });
       say.textContent = 'Reading the photo';
       for (const file of [...list].slice(0, 3)) {
         const p = await Face.upload(file);
@@ -247,7 +248,7 @@ function addView(el) {
       view.dataset.side = side;
       const s = await Face.camera(view.querySelector('video'), side);
       if (!here() || !live()) return s.getTracks().forEach((t) => t.stop());
-      stream = s; snap.disabled = false; flip.hidden = !matchMedia('(pointer: coarse)').matches; say('Face straight ahead, then take the photo');
+      stream = s; snap.disabled = false; flip.hidden = !matchMedia('(pointer: coarse)').matches; say('Face straight ahead, then take the photo'); view.scrollIntoView({ block: 'end', behavior: 'smooth' });
     } catch (e) { if (here()) say(e.message, 'bad'); }
   }
   flip.onclick = () => { side = side === 'user' ? 'environment' : 'user'; off(); snap.disabled = true; camera(); };

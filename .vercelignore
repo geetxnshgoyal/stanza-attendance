@@ -1,6 +1,8 @@
 # Only what the website needs. Never the data folder: it holds students' names.
 data
-tablet
+tablet/*
+!tablet/models
+tablet/models/iris.onnx
 test
 cable.js
 server.js
@@ -8,7 +10,6 @@ server.js
 models/device.onnx
 models/fasnet_v1se.onnx
 models/fasnet_v2.onnx
-models/iris.*
 vendor/onnxruntime/ort.wasm.min.js
 vendor/onnxruntime/ort-wasm-simd-threaded.mjs
 vendor/onnxruntime/ort-wasm-simd-threaded.wasm

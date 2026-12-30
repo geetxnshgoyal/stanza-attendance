@@ -1,12 +1,9 @@
-// Reads the face of a student who is being added, from photos or at the camera. The tablet reads faces the same way,
-// see Vision.kt. The heavy scripts load only when they are needed.
+// Reads the face of a student who is being added, from photos or at the camera, in the same steps as the tablet does in Vision.kt.
 const Face = (() => {
-  let tf;
-  const opts = () => new faceapi.SsdMobilenetv1Options({ minConfidence: 0.45, maxResults: 5 });
   const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: Math.round(w), height: Math.round(h) });
-  let loading, mesh, tell = () => {}; // tell hears how far the big download is, from 0 to 1
+  let loading, tell = () => {}; // tell hears how far the big download is, from 0 to 1
 
-  // The heaviest model works in the background, so the camera picture stays smooth.
+  // The models work in the background, so the page stays smooth.
   function helper(file) {
     let worker, id = 0, heard = 0;
     const waiting = new Map(); // questions it has not answered yet
@@ -16,7 +13,7 @@ const Face = (() => {
       worker.onmessage = ({ data }) => { if (data.part === undefined) return waiting.get(data.id)?.(data); heard = Date.now(); tell(data.part); };
       worker.onerror = (e) => all({ error: e.message });
     }
-    const ask = (question) => new Promise((ok, no) => {
+    const put = (question) => new Promise((ok, no) => {
       const me = ++id, from = Date.now();
       // A slow connection may take minutes for the first download, so only silence counts: three minutes without news.
       const late = setInterval(() => { if (Date.now() - Math.max(from, heard) > 180_000) done({ error: 'No answer' }); }, 1000);
@@ -26,36 +23,19 @@ const Face = (() => {
     return async (question) => {
       if (!worker) hire();
       const mine = worker;
-      try { return await ask(question); } catch {
+      try { return await put(question); } catch {
         // The graphics chip can reset, for example when the computer sleeps. A new helper gets one more try.
         if (worker === mine) { worker.terminate(); all({ error: 'Stopped' }); hire(); }
-        return ask(question);
+        return put(question);
       }
     };
   }
-  const read = helper('/face-worker.js');
-
-  const script = (src) => new Promise((ok, no) => document.head.append(Object.assign(document.createElement('script'), { src, onload: ok, onerror: no })));
-  const load = (say) => { if (say) tell = say; return (loading ??= start()); };
-  const start = () => (async () => {
-    if (!globalThis.faceapi) await script('/vendor/face-api.js');
-    tf = faceapi.tf;
-    // setBackend reports failure by returning false, not by throwing.
-    if (!(await tf.setBackend('webgl').catch(() => false))) await tf.setBackend('cpu');
-    await tf.ready();
-    // First use of each model is slow, so do it here and not on the first student.
-    const blank = canvas(160, 160);
-    blank.getContext('2d').fillRect(0, 0, 160, 160);
-    const box = { x: 40, y: 40, width: 80, height: 80 }, outline = Array.from({ length: 68 }, (_, i) => ({ x: 60 + i, y: 80 }));
-    await Promise.all([
-      ...['ssdMobilenetv1', 'faceLandmark68Net'].map((n) => faceapi.nets[n].loadFromUri('/models')),
-      read({ input: new Float32Array(3 * 112 * 112) }),
-      tf.loadGraphModel('/models/facemesh.json').then((m) => { mesh = m; }),
-    ]);
-    await faceapi.detectAllFaces(blank, opts());
-    await faceapi.nets.faceLandmark68Net.detectLandmarks(blank);
-    await points(blank, box, outline);
-  })().catch((e) => { loading = null; console.error(e); throw new Error('The face reader did not load. Check the internet connection, then try again.'); });
+  // A phone or tablet gets the light way. An iPad calls itself a Mac, but only an iPad has a touch screen.
+  const ask = helper(matchMedia('(pointer: coarse)').matches || navigator.maxTouchPoints > 1 ? '/face-worker.js?small' : '/face-worker.js');
+  const load = (say) => {
+    if (say) tell = say;
+    return (loading ??= Promise.all(['finder', 'mesh', 'who'].map((model) => ask({ model }))).catch((e) => { loading = null; console.error(e); throw new Error('The face reader did not load. Check the internet connection, then try again.'); }));
+  };
 
   async function camera(video, side = 'user') {
     if (!navigator.mediaDevices) throw new Error('This page cannot use the camera. Open it in Chrome or Safari.');
@@ -80,18 +60,35 @@ const Face = (() => {
     return new Promise((ok) => c.toBlob((b) => ok(new File([b], 'this photo', { type: 'image/jpeg' })), 'image/jpeg', 0.95));
   }
 
-  // 468 points on the face, read from an upright cut-out placed with the coarse 68 point outline.
+  // Every face in the picture, the biggest first. The finder gets it shrunk to about 320 pixels, as blue, green and red.
+  async function faces(source) {
+    const f = Math.max(1, Math.round(Math.max(source.width, source.height) / 320)), W = Math.ceil(source.width / f / 32) * 32, H = Math.ceil(source.height / f / 32) * 32;
+    const c = canvas(W, H), g = c.getContext('2d', { willReadFrequently: true }); g.fillRect(0, 0, W, H); g.imageSmoothingQuality = 'high'; g.drawImage(source, 0, 0, source.width / f, source.height / f);
+    const d = g.getImageData(0, 0, W, H).data, size = W * H, input = new Float32Array(3 * size);
+    for (let i = 0; i < size; i++) { input[i] = d[i * 4 + 2]; input[size + i] = d[i * 4 + 1]; input[2 * size + i] = d[i * 4]; }
+    const { out } = await ask({ model: 'finder', input, dims: [1, 3, H, W] }), found = [];
+    for (const s of [8, 16, 32]) {
+      const cls = out[`cls_${s}`], obj = out[`obj_${s}`], b = out[`bbox_${s}`], k = out[`kps_${s}`], z = s * f, wide = W / s, one = (v) => Math.min(1, Math.max(0, v));
+      for (let i = 0; i < cls.length; i++) {
+        const score = Math.sqrt(one(cls[i]) * one(obj[i])); if (score <= 0.6) continue;
+        const col = i % wide, row = Math.floor(i / wide), width = Math.exp(b[i * 4 + 2]) * z, height = Math.exp(b[i * 4 + 3]) * z;
+        found.push({ score, box: { x: (col + b[i * 4]) * z - width / 2, y: (row + b[i * 4 + 1]) * z - height / 2, width, height }, eyes: [0, 1, 2, 3].map((n) => (k[i * 10 + n] + (n % 2 ? row : col)) * z) });
+      }
+    }
+    const keep = []; for (const x of found.sort((a, b) => b.score - a.score)) if (keep.every((y) => overlap(x.box, y.box) < 0.3)) keep.push(x);
+    return keep.sort((a, b) => area(b) - area(a));
+  }
+  const area = ({ box }) => box.width * box.height;
+  const overlap = (a, b) => { const i = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x)) * Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y)); return i / (a.width * a.height + b.width * b.height - i); };
+
+  // 468 points on the face, read from an upright cut-out.
   const cut = canvas(192, 192);
-  async function points(source, box, outline) {
-    const g = cut.getContext('2d'), n = 192, mid = (a, b) => { const q = outline.slice(a, b + 1); return { x: q.reduce((t, k) => t + k.x, 0) / q.length, y: q.reduce((t, k) => t + k.y, 0) / q.length }; };
-    const l = mid(36, 41), r = mid(42, 47), xs = outline.map((q) => q.x), ys = outline.map((q) => q.y), side = Math.max(box.width, box.height) * 1.5, tilt = Math.atan2(r.y - l.y, r.x - l.x);
-    const cx = (Math.min(...xs) + Math.max(...xs)) / 2, cy = (Math.min(...ys) + Math.max(...ys)) / 2 - box.height * 0.08;
-    g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, n, n);
-    g.translate(n / 2, n / 2); g.scale(n / side, n / side); g.rotate(-tilt); g.translate(-cx, -cy);
-    g.drawImage(source, 0, 0);
-    const out = tf.tidy(() => mesh.execute(tf.browser.fromPixels(cut).toFloat().div(255).expandDims(0)).find((t) => t.shape[1] === 1404)), d = await out.data();
-    out.dispose();
-    const cos = Math.cos(tilt) * side / n, sin = Math.sin(tilt) * side / n;
+  async function points(source, { box, eyes }) {
+    const g = cut.getContext('2d', { willReadFrequently: true }), n = 192, side = Math.max(box.width, box.height) * 1.5, tilt = Math.atan2(eyes[3] - eyes[1], eyes[2] - eyes[0]), cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillRect(0, 0, n, n); g.imageSmoothingQuality = 'high';
+    g.translate(n / 2, n / 2); g.scale(n / side, n / side); g.rotate(-tilt); g.translate(-cx, -cy); g.drawImage(source, 0, 0);
+    const p = g.getImageData(0, 0, n, n).data, input = new Float32Array(3 * n * n); for (let i = 0; i < n * n; i++) for (let c = 0; c < 3; c++) input[i * 3 + c] = p[i * 4 + c] / 255;
+    const d = Object.values((await ask({ model: 'mesh', input, dims: [1, n, n, 3] })).out).find((v) => v.length === 1404), cos = Math.cos(tilt) * side / n, sin = Math.sin(tilt) * side / n;
     return (i) => { const x = d[i * 3] - n / 2, y = d[i * 3 + 1] - n / 2; return { x: cx + cos * x - sin * y, y: cy + sin * x + cos * y }; };
   }
   // Where the nose is between the cheeks and between forehead and chin: 0 and 0 is straight ahead.
@@ -108,8 +105,6 @@ const Face = (() => {
     return t / n;
   }
 
-  const area = (f) => f.detection.box.width * f.detection.box.height;
-  const faces = async (source) => (await faceapi.detectAllFaces(source, opts()).withFaceLandmarks()).sort((a, b) => area(b) - area(a));
   // 512 numbers that say whose face it is. The model expects the eyes, nose and mouth at fixed places in a
   // 112 pixel picture. Only the direction of the numbers counts, so their length is always 1.
   const PLACES = [[38.29, 51.7], [73.53, 51.5], [56.03, 71.74], [41.55, 92.37], [70.73, 92.2]], front = canvas(112, 112);
@@ -124,7 +119,7 @@ const Face = (() => {
     g.setTransform(a, b, -b, a, u - a * x + b * y, v - b * x - a * y); g.drawImage(source, 0, 0);
     const d = g.getImageData(0, 0, 112, 112).data;
     for (let i = 0; i < size; i++) for (let c = 0; c < 3; c++) input[c * size + i] = d[i * 4 + c] / 127.5 - 1;
-    return unit(Array.from((await read({ input })).numbers));
+    return unit(Array.from((await ask({ model: 'who', input, dims: [1, 3, 112, 112] })).out.output));
   }
   // Two photos closer than this show the same person. Measured: 9 of 826,275 pairs of different people are closer.
   const SAME = 1.1;
@@ -138,10 +133,11 @@ const Face = (() => {
     const found = await faces(source);
     if (!found.length) throw new Error(`No face found in ${file.name}. Use a clear photo taken from the front.`);
     if (found[1] && area(found[1]) > area(found[0]) * 0.2) throw new Error(`More than one face in ${file.name}. Use a photo of this student alone.`);
-    const f = found[0], box = f.detection.box;
+    const box = found[0].box;
     if (brightness(source, box) < 38) throw new Error(`It is too dark in ${file.name}. Face a light.`);
-    if (box.width < 80) throw new Error(`The face in ${file.name} is too small. Use a closer photo.`);
-    const p = await points(source, box, f.landmarks.positions);
+    // Measured: a face shrunk to 45 pixels moves at most 0.43 from itself, and no two of 67 students are closer than 1.07.
+    if (box.width < 45) throw new Error(`The face in ${file.name} is too small. Use a closer photo.`);
+    const p = await points(source, found[0]);
     if (!straight(pose(p))) throw new Error(`The face in ${file.name} is turned to the side. Use a photo taken from the front.`);
     const shots = [await describe(source, p)];
     // The camera never sees exactly the same picture, so also learn it mirrored and slightly tilted.
@@ -149,7 +145,7 @@ const Face = (() => {
       const copy = canvas(source.width, source.height), g = copy.getContext('2d', { willReadFrequently: true });
       g.translate(copy.width / 2, copy.height / 2); g.scale(flip, 1); g.rotate(tilt); g.drawImage(source, -copy.width / 2, -copy.height / 2);
       const again = (await faces(copy))[0];
-      if (again) { const d = await describe(copy, await points(copy, again.detection.box, again.landmarks.positions)); if (distance(d, shots[0]) < SAME) shots.push(d); }
+      if (again) { const d = await describe(copy, await points(copy, again)); if (distance(d, shots[0]) < SAME) shots.push(d); }
     }
     return { shots, photo: photo(source, box) };
   }

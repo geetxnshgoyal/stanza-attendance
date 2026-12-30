@@ -86,6 +86,7 @@ dialog { border: 0; border-radius: 14px; padding: 26px; width: min(540px, calc(1
   .compact td.act .btn.plain:first-child { padding-left: 0; }
   .two li { gap: 10px; padding-inline: 4px 0; } .two li .btn { padding-inline: 4px; }
   .grid :is(th, td):first-child { min-width: 118px; max-width: 118px; white-space: normal; padding-right: 8px; line-height: 1.2; overflow-wrap: anywhere; } .grid .sub { display: block; }
+  .view { height: min(calc(100dvh - 250px), 520px); min-height: 320px; scroll-margin-bottom: calc(84px + env(safe-area-inset-bottom)); }
   dialog { padding: 20px; } .foot .btn { flex: 1 1 auto; }
   .added { gap: 18px; } .added img { width: 120px; height: 120px; }
 }

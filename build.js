@@ -4,10 +4,10 @@ import { fileURLToPath } from 'node:url';
 
 export const PIECES = {
   '': 'public',
-  'vendor/face-api.js': 'node_modules/@vladmandic/face-api/dist/face-api.js',
   'vendor/onnxruntime': 'vendor/onnxruntime',
-  ...Object.fromEntries(['ssd_mobilenetv1_model', 'face_landmark_68_model'].flatMap((n) => [`${n}-weights_manifest.json`, `${n}.bin`]).map((f) => [`models/${f}`, `node_modules/@vladmandic/face-api/model/${f}`])),
-  ...Object.fromEntries(['ir101.onnx', 'facemesh.json', 'facemesh.bin'].map((f) => [`models/${f}`, `models/${f}`])),
+  'models/ir101.onnx': 'models/ir101.onnx',
+  'models/finder.onnx': 'tablet/models/finder.onnx',
+  'models/mesh.onnx': 'tablet/models/mesh.onnx',
 };
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   rmSync('dist', { recursive: true, force: true });

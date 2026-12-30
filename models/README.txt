@@ -15,10 +15,4 @@ device.onnx
   Finds a phone, tablet, monitor, frame or paper around the face (D-FINE small, Objects365).
   From Peterande/D-FINE, ONNX file by onnx-community/dfine_s_obj365-ONNX. Apache-2.0.
 
-facemesh.json, facemesh.bin
-  468 points on the face, used to see the head turn in 3D and to line the face up for ir101.
-iris.json, iris.bin
-  Eyelids and iris, used to see a blink.
-  Both from @vladmandic/human 3.3.6 (MIT), originally Google MediaPipe (Apache-2.0).
-
 Licence texts: LICENSE-APACHE-2.0.txt and LICENSE-MIT.txt in this folder.

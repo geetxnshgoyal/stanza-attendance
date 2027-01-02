@@ -3,9 +3,11 @@
 const SITE = 'https://stanza-attendance-azure.vercel.app';
 (async () => {
   const says = document.getElementById('says'), state = new URLSearchParams(location.search).get('state');
-  firebase.initializeApp({ apiKey: 'AIzaSyDg7Y4a5A1ocwCv3CMGpAySlNrCCc3z35A', authDomain: location.host, projectId: 'attendance-stanza' });
-  const auth = firebase.auth(); await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
   try {
+    // The key is in a file of its own that is not in Git. Browsers see it, so Google lets it work only on this page and only for signing in.
+    const { apiKey } = await (await fetch('/key.json')).json();
+    firebase.initializeApp({ apiKey, authDomain: location.host, projectId: 'attendance-stanza' });
+    const auth = firebase.auth(); await auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
     if (state) { // from the website
       sessionStorage.setItem('state', state); history.replaceState(null, '', '/');
       return await auth.signInWithRedirect(new firebase.auth.GoogleAuthProvider().setCustomParameters({ prompt: 'select_account' }));

@@ -54,7 +54,7 @@ Neon's free plan keeps only six hours of history. For real use, move to a paid p
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASS`, `MAIL_FROM` | The account that emails parents. For Gmail: `smtp.gmail.com`, `465`, the address, an app password |
 | `SETUP_CODE` | Only for making the first admin in an empty database |
 
-Deploy again after changing one. Google sign-in passes through a page on Firebase Hosting (folder `signin`), because browsers often block sign-in windows. If the website's address changes, change it in `signin/signin.js`, in `MainActivity.kt` and in Firebase under Authentication, Settings, Authorized domains.
+Deploy again after changing one. Google sign-in passes through a page on Firebase Hosting (folder `signin`, published with `cd signin && firebase deploy --project attendance-stanza`), because browsers often block sign-in windows. If the website's address changes, change it in `signin/site/signin.js`, in `MainActivity.kt` and in Firebase under Authentication, Settings, Authorized domains.
 
 ## Development
 

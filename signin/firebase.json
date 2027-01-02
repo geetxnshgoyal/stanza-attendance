@@ -1,0 +1,17 @@
+{
+  "hosting": {
+    "public": "site",
+    "predeploy": ["cp ../node_modules/firebase/firebase-app-compat.js site/app.js", "cp ../node_modules/firebase/firebase-auth-compat.js site/auth.js"],
+    "headers": [
+      {
+        "source": "**",
+        "headers": [
+          { "key": "Cache-Control", "value": "no-cache" },
+          { "key": "Referrer-Policy", "value": "strict-origin" },
+          { "key": "X-Content-Type-Options", "value": "nosniff" },
+          { "key": "X-Frame-Options", "value": "SAMEORIGIN" }
+        ]
+      }
+    ]
+  }
+}

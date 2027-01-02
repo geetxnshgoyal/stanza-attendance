@@ -12,3 +12,8 @@ dist/
 .vercel
 .env*
 .DS_Store
+signin/site/app.js
+signin/site/auth.js
+signin/site/key.json
+signin/.firebase/
+firebase-debug.log

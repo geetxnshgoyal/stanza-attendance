@@ -52,7 +52,7 @@ function gate() {
   // To Google and back in this same window. state shows on the way back that it was this browser that asked.
   g.onclick = () => { const mine = crypto.randomUUID(); localStorage.setItem('google', mine); location.href = `${state.google}/?state=${mine}`; };
 }
-/** Coming back from Google, see signin/signin.js. Gives what went wrong, if anything. */
+/** Coming back from Google, see signin/site/signin.js. Gives what went wrong, if anything. */
 async function arrive() {
   const back = new URLSearchParams(location.hash.slice(1)), mine = localStorage.getItem('google'); if (!back.has('token')) return '';
   history.replaceState(null, '', '/'); localStorage.removeItem('google');

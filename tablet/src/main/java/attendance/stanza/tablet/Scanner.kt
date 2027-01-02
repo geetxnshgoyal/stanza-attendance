@@ -60,8 +60,8 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
      * could take over from a real face. Gives null when stop says so.
      */
     fun person(level: String, stop: (Look) -> Boolean): Person? {
-        var watch: Real.Watch? = null; var odd = 0; var last = now(); val seen = ArrayList<FloatArray>(); val shots = ArrayList<FloatArray>(); var face: Bitmap? = null; var looks = -9.0
-        fun restart() { watch = null; odd = 0; seen.clear(); shots.clear(); face = null; looks = -9.0 }
+        var watch: Real.Watch? = null; var odd = 0; var last = now(); val seen = ArrayList<FloatArray>(); val shots = ArrayList<FloatArray>(); var face: Bitmap? = null; var looks = -9.0; var checked = -RECHECK
+        fun restart() { watch = null; odd = 0; seen.clear(); shots.clear(); face = null; looks = -9.0; checked = -RECHECK }
         while (running) {
             val p = eye.next() ?: return null; val l = vision.look(p)
             var upTo: Real.Readings? = null // the evidence up to a look that was just read and shows the same person
@@ -82,7 +82,8 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
             val readings = w.readings()
             if (l.straight) { val how = l.open.min() - abs(l.turn) - abs(l.nod); if (how > looks + 0.02) { looks = how; face = p.portrait(l.box!!) } } // eyes open, facing the tablet
             if (reader.free && (if (seen.isEmpty()) l.straight else l.clear)) { val cut = vision.portrait(p, l); reader.ask { Read(w, vision.whose(cut), l.straight, readings) } }
-            if (things.free) { val c = copy?.takeIf { it.width == p.width && it.height == p.height } ?: Picture(p.width, p.height).also { copy = it }; p.copyTo(c); val box = l.box!!; things.ask { w.device(Real.holder(vision.things(c), box)) } } else things.answer()
+            things.answer() // looked for at once, and then now and then: all the time it would hold up everything else
+            if (things.free && now() - checked > RECHECK) { checked = now(); val c = copy?.takeIf { it.width == p.width && it.height == p.height } ?: Picture(p.width, p.height).also { copy = it }; p.copyTo(c); val box = l.box!!; things.ask { w.device(Real.holder(vision.things(c), box)) } }
 
             fun result(verdict: String, r: Real.Readings) = Person(verdict, r, (shots.ifEmpty { seen }).takeIf { it.isNotEmpty() }?.let(Vision::mean), face)
             val v = Real.decide(readings, level)
@@ -153,7 +154,9 @@ class Scanner(private val vision: Vision, private val eye: Eye, private val stor
         /** Looks closer than this show the same person, see public/face.js. A turned face gets a little more. */
         const val SAME = 1.1; const val TURNED = 1.2
         /** This many looks have to show the same person, the deciding one included. */
-        const val WANT = 3
+        const val WANT = 2
+        /** Milliseconds between two searches for a phone, screen or print. */
+        const val RECHECK = 4000L
         const val PATIENCE = 25.0
         const val LOOK = "Look at the tablet"; const val CHECKING = "One moment"; const val LONGER = "Move and blink as usual"
         val HINTS = mapOf(Look.State.MANY to "One person at a time", Look.State.FAR to "Come closer", Look.State.DARK to "Too dark to see your face")

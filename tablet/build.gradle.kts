@@ -13,8 +13,8 @@ android {
         applicationId = "attendance.stanza.tablet"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "2.4"
+        versionCode = 7
+        versionName = "2.5"
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
     signingConfigs {
@@ -35,7 +35,7 @@ android {
     sourceSets["main"].assets.directories += listOf("../models", "models")
     androidResources {
         noCompress += "onnx"
-        ignoreAssetsPattern = "!*.bin:!*.json:!*.txt"
+        ignoreAssetsPattern = "!ir101.onnx:!*.txt" // that one is for the website, the tablet has who.onnx
     }
 }
 

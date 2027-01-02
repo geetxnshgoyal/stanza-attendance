@@ -22,7 +22,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 /** One model. Fill input, then run. A model is used by one thread at a time. */
-class Net(context: Context, file: String, private val name: String, threads: Int, size: Int, unpack: Boolean = false) {
+class Net(context: Context, file: String, private val name: String, threads: Int, size: Int) {
     private val env = OrtEnvironment.getEnvironment()
     private val session: OrtSession
     val input: FloatBuffer = ByteBuffer.allocateDirect(size * 4).order(ByteOrder.nativeOrder()).asFloatBuffer()
@@ -32,7 +32,6 @@ class Net(context: Context, file: String, private val name: String, threads: Int
             setIntraOpNumThreads(threads); setInterOpNumThreads(1)
             addConfigEntry("session.intra_op.allow_spinning", "0") // waiting threads would only heat the tablet
             addConfigEntry("mlas.disable_kleidiai", "1") // these fast paths trust what the processor says it can do, and crash where it cannot
-            if (unpack) addConfigEntry("session.disable_quant_qdq", "1") // unpacks the weights once, here, and not for every face
         }
         val asset = context.assets.openFd(file)
         val model = FileInputStream(asset.fileDescriptor).channel.map(FileChannel.MapMode.READ_ONLY, asset.startOffset, asset.length)
@@ -70,8 +69,8 @@ class Vision(context: Context) {
     private val mesh = Net(context, "mesh.onnx", "input", 2, 3 * 192 * 192)
     private val iris = Net(context, "iris.onnx", "input", 2, 2 * 3 * 64 * 64)
     private val skin = listOf(Net(context, "fasnet_v2.onnx", "input", 1, 3 * 80 * 80) to 2.7, Net(context, "fasnet_v1se.onnx", "input", 1, 3 * 80 * 80) to 4.0)
-    private val who = Net(context, "ir101.onnx", "input", cores, 3 * 112 * 112, unpack = true)
-    private val things = Net(context, "device.onnx", "pixel_values", cores, 3 * 640 * 640)
+    private val who = Net(context, "who.onnx", "input", cores, 3 * 112 * 112)
+    private val things = Net(context, "device.onnx", "pixel_values", cores, 3 * WIDE * WIDE)
 
     fun look(p: Picture): Look {
         val found = faces(p); val f = found.firstOrNull() ?: return Look(Look.State.NONE); val box = f.box
@@ -164,9 +163,9 @@ class Vision(context: Context) {
 
     /** Phones, screens and prints in the picture. */
     fun things(p: Picture): List<Real.Thing> {
-        val n = 640; val sx = p.width / n.toDouble(); val sy = p.height / n.toDouble()
+        val n = WIDE; val sx = p.width / n.toDouble(); val sy = p.height / n.toDouble()
         p.cut(doubleArrayOf(sx, 0.0, 0.0, 0.0, sy, 0.0), n, n, sharp(max(sx, sy))) { i, r, g, b -> things.input.put(i, r / 255); things.input.put(n * n + i, g / 255); things.input.put(2 * n * n + i, b / 255) }
-        val out = things.run(1, 3, 640, 640); val logits = out.getValue("logits"); val box = out.getValue("pred_boxes"); val rows = box.size / 4; val kinds = logits.size / rows
+        val out = things.run(1, 3, WIDE.toLong(), WIDE.toLong()); val logits = out.getValue("logits"); val box = out.getValue("pred_boxes"); val rows = box.size / 4; val kinds = logits.size / rows
         return (0 until rows).flatMap { r -> THINGS.mapNotNull { (k, name) ->
             val score = 1 / (1 + exp(-logits[r * kinds + k].toDouble())); if (score <= 0.25) return@mapNotNull null
             val cx = box[r * 4] * p.width; val cy = box[r * 4 + 1] * p.height; val w = box[r * 4 + 2] * p.width; val h = box[r * 4 + 3] * p.height
@@ -176,6 +175,8 @@ class Vision(context: Context) {
 
     companion object {
         private const val SHRUNK = 512
+        /** The detector was made for 640. At 512 it is 2.5 times as fast and found 18 of 20 phones instead of 19, at 416 only 15. */
+        private const val WIDE = 512
         private val EYES = arrayOf(intArrayOf(33, 133, -1), intArrayOf(362, 263, 1))
         private val PLACES_X = doubleArrayOf(38.29, 73.53, 56.03, 41.55, 70.73); private val PLACES_Y = doubleArrayOf(51.7, 51.5, 71.74, 92.37, 92.2)
         private val THINGS = mapOf(1 to "person", 17 to "frame", 19 to "book", 38 to "tv", 62 to "phone", 74 to "laptop", 80 to "mirror", 244 to "tablet", 277 to "card", 282 to "paper")

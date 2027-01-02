@@ -3,6 +3,7 @@ data
 tablet/*
 !tablet/models
 tablet/models/iris.onnx
+tablet/models/who.onnx
 test
 cable.js
 server.js
